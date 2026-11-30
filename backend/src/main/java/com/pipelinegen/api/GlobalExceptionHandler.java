@@ -2,6 +2,8 @@ package com.pipelinegen.api;
 
 import com.pipelinegen.api.dto.ErrorResponse;
 import com.pipelinegen.exception.RepositoryAccessException;
+import com.pipelinegen.exception.RepositoryLimitException;
+import com.pipelinegen.exception.RepositoryTimeoutException;
 import com.pipelinegen.exception.UnsupportedStackException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,6 +42,18 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
     public ErrorResponse handleRepository(RepositoryAccessException e) {
         return ErrorResponse.of("REPOSITORY_NOT_ACCESSIBLE", e.getMessage());
+    }
+
+    @ExceptionHandler(RepositoryLimitException.class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+    public ErrorResponse handleRepositorySize(RepositoryLimitException e) {
+        return ErrorResponse.of("REPOSITORY_TOO_LARGE", e.getMessage());
+    }
+
+    @ExceptionHandler(RepositoryTimeoutException.class)
+    @ResponseStatus(HttpStatus.GATEWAY_TIMEOUT)
+    public ErrorResponse handleRepositoryTimeout(RepositoryTimeoutException e) {
+        return ErrorResponse.of("REPOSITORY_TIMEOUT", e.getMessage());
     }
 
     @ExceptionHandler(UnsupportedStackException.class)

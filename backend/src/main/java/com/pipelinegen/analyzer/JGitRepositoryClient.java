@@ -2,39 +2,46 @@ package com.pipelinegen.analyzer;
 
 import com.pipelinegen.exception.RepositoryAccessException;
 import jakarta.annotation.PostConstruct;
-import org.eclipse.jgit.api.CloneCommand;
-import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.Repository;
-import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URL;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
-/** Получает публичный репозиторий для последующего анализа. */
 @Component
 public class JGitRepositoryClient {
-
     private static final Set<String> ALLOWED_HOSTS = Set.of("github.com", "gitlab.com");
 
     private final Path temporaryDirectory;
     private final int timeoutSeconds;
+    private final int totalTimeoutSeconds;
+    private final long maxCloneBytes;
 
+    @Autowired
     public JGitRepositoryClient(
             @Value("${app.repository.temp-directory:${java.io.tmpdir}/pipeline-generator}") Path temporaryDirectory,
-            @Value("${app.repository.timeout-seconds:30}") int timeoutSeconds) {
-        if (timeoutSeconds <= 0) {
-            throw new IllegalArgumentException("Таймаут должен быть положительным");
+            @Value("${app.repository.timeout-seconds:30}") int timeoutSeconds,
+            @Value("${app.repository.total-timeout-seconds:60}") int totalTimeoutSeconds,
+            @Value("${app.repository.max-clone-bytes:104857600}") long maxCloneBytes) {
+        if (timeoutSeconds <= 0 || totalTimeoutSeconds <= 0 || maxCloneBytes <= 0) {
+            throw new IllegalArgumentException("Таймауты и лимит размера должны быть положительными");
         }
         this.temporaryDirectory = temporaryDirectory.toAbsolutePath().normalize();
         this.timeoutSeconds = timeoutSeconds;
+        this.totalTimeoutSeconds = totalTimeoutSeconds;
+        this.maxCloneBytes = maxCloneBytes;
+    }
+
+    JGitRepositoryClient(Path temporaryDirectory, int timeoutSeconds) {
+        this(temporaryDirectory, timeoutSeconds, 60, 104857600);
     }
 
     @PostConstruct
@@ -42,81 +49,24 @@ public class JGitRepositoryClient {
         RepositoryWorkspace.cleanAbandoned(temporaryDirectory);
     }
 
-    String defaultBranch(String repoUrl) {
-        validateUrl(repoUrl);
-        try {
-            var refs = Git.lsRemoteRepository()
-                    .setRemote(repoUrl)
-                    .setTimeout(timeoutSeconds)
-                    .setCredentialsProvider(new UsernamePasswordCredentialsProvider("", ""))
-                    .callAsMap();
-            var head = refs.get(Constants.HEAD);
-            if (head != null && head.isSymbolic() && head.getTarget().getName().startsWith(Constants.R_HEADS)) {
-                return head.getTarget().getName().substring(Constants.R_HEADS.length());
-            }
-            if (head != null && !head.isSymbolic() && head.getObjectId() != null) {
-                var matches = refs.values().stream()
-                        .filter(ref -> ref.getName().startsWith(Constants.R_HEADS))
-                        .filter(ref -> head.getObjectId().equals(ref.getObjectId()))
-                        .limit(2).toList();
-                if (matches.size() == 1) {
-                    return matches.getFirst().getName().substring(Constants.R_HEADS.length());
-                }
-            }
-        } catch (GitAPIException e) {
-            throw new RepositoryAccessException("Не удалось определить ветку по умолчанию", e);
-        }
-        throw new RepositoryAccessException("Репозиторий не сообщил ветку по умолчанию", null);
-    }
-
-    /**
-     * @param repoUrl публичный HTTPS-адрес GitHub или GitLab
-     * @param branch имя ветки; null или пустая строка — ветка по умолчанию
-     * @return временная копия; вызывающий код должен закрыть её через try-with-resources
-     * @throws RepositoryAccessException если адрес или имя ветки некорректны либо репозиторий недоступен
-     * @throws IOException если не удалось создать или прочитать временные файлы
-     */
     public ClonedRepository cloneRepository(String repoUrl, String branch) throws IOException {
         validateUrl(repoUrl);
         String requestedBranch = validateBranch(branch);
-        if (requestedBranch == null) {
-            requestedBranch = defaultBranch(repoUrl);
-        }
-
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(totalTimeoutSeconds);
         RepositoryWorkspace workspace = RepositoryWorkspace.create(temporaryDirectory);
         try {
-            return cloneInto(workspace, repoUrl, requestedBranch);
-        } catch (GitAPIException e) {
-            var failure = new RepositoryAccessException(
-                    "Не удалось получить публичный репозиторий или указанную ветку", e);
-            deleteAfterFailure(workspace, failure);
-            throw failure;
+            String defaultBranch = CloneProcess.run(workspace.directory(), repoUrl, requestedBranch,
+                    maxCloneBytes, timeoutSeconds, deadline);
+            Path directory = workspace.directory().resolve(CloneWorker.FILES);
+            return new ClonedRepository(workspace, directory,
+                    requestedBranch == null ? defaultBranch : requestedBranch, defaultBranch);
         } catch (IOException | RuntimeException e) {
-            deleteAfterFailure(workspace, e);
-            throw e;
-        }
-    }
-
-    private ClonedRepository cloneInto(RepositoryWorkspace workspace, String repoUrl, String requestedBranch)
-            throws IOException, GitAPIException {
-        String ref = Constants.R_HEADS + requestedBranch;
-        CloneCommand command = Git.cloneRepository()
-                .setURI(repoUrl)
-                .setDirectory(workspace.directory().toFile())
-                .setCloneAllBranches(false)
-                .setBranch(ref)
-                .setBranchesToClone(List.of(ref))
-                .setCloneSubmodules(false)
-                .setNoTags()
-                .setDepth(1)
-                .setTimeout(timeoutSeconds)
-                .setCredentialsProvider(new UsernamePasswordCredentialsProvider("", ""));
-
-        try (Git git = command.call()) {
-            if (git.getRepository().resolve(Constants.HEAD) == null) {
-                throw new RepositoryAccessException("Репозиторий не содержит коммитов", null);
+            try {
+                workspace.close();
+            } catch (IOException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
             }
-            return new ClonedRepository(workspace, git.getRepository().getBranch());
+            throw e;
         }
     }
 
@@ -128,11 +78,7 @@ public class JGitRepositoryClient {
             throw new RepositoryAccessException("Некорректный адрес репозитория", e);
         }
 
-        if (!"https".equalsIgnoreCase(uri.getScheme())
-                || uri.getHost() == null
-                || !ALLOWED_HOSTS.contains(uri.getHost().toLowerCase(Locale.ROOT))
-                || uri.getRawUserInfo() != null
-                || uri.getPort() != -1
+        if (!allowedConnection(uri.getScheme(), uri.getHost(), uri.getPort(), uri.getRawUserInfo())
                 || uri.getRawQuery() != null
                 || uri.getRawFragment() != null
                 || !uri.getRawPath().matches("/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?")
@@ -142,21 +88,22 @@ public class JGitRepositoryClient {
         }
     }
 
+    static boolean allowsHttpConnection(URL url) {
+        return allowedConnection(url.getProtocol(), url.getHost(), url.getPort(), url.getUserInfo());
+    }
+
+    private static boolean allowedConnection(String scheme, String host, int port, String userInfo) {
+        return "https".equalsIgnoreCase(scheme) && host != null
+                && ALLOWED_HOSTS.contains(host.toLowerCase(Locale.ROOT)) && port == -1 && userInfo == null;
+    }
+
     private static String validateBranch(String branch) {
         if (branch == null || branch.isBlank()) {
             return null;
         }
-        if (!Repository.isValidRefName(Constants.R_HEADS + branch)) {
+        if (branch.length() > CloneWorker.MAX_BRANCH_LENGTH || !Repository.isValidRefName(Constants.R_HEADS + branch)) {
             throw new RepositoryAccessException("Некорректное имя ветки", null);
         }
         return branch;
-    }
-
-    private static void deleteAfterFailure(RepositoryWorkspace workspace, Exception failure) {
-        try {
-            workspace.close();
-        } catch (IOException cleanupFailure) {
-            failure.addSuppressed(cleanupFailure);
-        }
     }
 }
