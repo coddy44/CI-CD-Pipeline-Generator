@@ -10,27 +10,24 @@ pipeline {
     stages {
         stage('Checkout') {
             steps {
-                checkout scm
+                [=steps.checkout[0]]
             }
         }
 
         stage('Install') {
             steps {
                 sh '''
-                    if [ -f requirements.txt ]; then
-                        python -m pip install -r requirements.txt
-                    else
-                        python -m pip install .
-                    fi
+<#list steps.install as line>
+                    [=line]
+</#list>
                 '''
             }
         }
-<#if hasTests>
+<#if steps.test??>
 
         stage('Test') {
             steps {
-                sh 'python -m pip install pytest'
-                sh 'python -m pytest'
+                sh '[=steps.test[0]]'
             }
         }
 </#if>

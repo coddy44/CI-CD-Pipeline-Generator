@@ -57,7 +57,11 @@ class RepositoryAnalysisApiTest {
                     .andExpect(jsonPath("$.detectedStack.languageVersion").value("21"))
                     .andExpect(jsonPath("$.warnings[0]").value("Версия среды не определена. Используется версия 21"))
                     .andExpect(jsonPath("$.pipeline.content").value(
-                            org.hamcrest.Matchers.containsString("maven:3.9-eclipse-temurin-21")));
+                            org.hamcrest.Matchers.containsString("maven:3.9-eclipse-temurin-21")))
+                    .andExpect(jsonPath("$.pipeline.structure.stages[0]").value("build"))
+                    .andExpect(jsonPath("$.pipeline.structure.nodes[0].id").value("build"))
+                    .andExpect(jsonPath("$.pipeline.structure.nodes[0].details.command")
+                            .value("mvn -B package -DskipTests"));
             assertThat(directory).doesNotExist();
         }
     }

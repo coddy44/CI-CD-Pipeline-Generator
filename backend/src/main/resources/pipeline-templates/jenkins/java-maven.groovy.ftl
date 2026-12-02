@@ -1,28 +1,29 @@
-<#-- Шаблон: Jenkins (декларативный Jenkinsfile) / Java / Maven.
-     Переменные: languageVersion, branch, hasTests, hasDockerfile, frameworks (см. README.md рядом).
-     Подстановка — [=имя]; конструкции Groovy вида ${env.X} остаются как есть. -->
 pipeline {
     agent {
         docker { image 'maven:3.9-eclipse-temurin-[=languageVersion]' }
     }
 
+    options {
+        skipDefaultCheckout()
+    }
+
     stages {
         stage('Checkout') {
             steps {
-                checkout scm
+                [=steps.checkout[0]]
             }
         }
 
         stage('Build') {
             steps {
-                sh 'mvn -B package -DskipTests'
+                sh '[=steps.build[0]]'
             }
         }
-<#if hasTests>
+<#if steps.test??>
 
         stage('Test') {
             steps {
-                sh 'mvn -B test'
+                sh '[=steps.test[0]]'
             }
             post {
                 always {
@@ -31,12 +32,12 @@ pipeline {
             }
         }
 </#if>
-<#if hasDockerfile>
+<#if steps.docker??>
 
         stage('Docker') {
             when { branch '[=branch]' }
             steps {
-                sh "docker build -t app:${env.BUILD_NUMBER} ."
+                sh "[=steps.docker[0]]"
             }
         }
 </#if>

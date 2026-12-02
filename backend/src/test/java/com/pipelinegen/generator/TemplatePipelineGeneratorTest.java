@@ -3,6 +3,9 @@ package com.pipelinegen.generator;
 import com.pipelinegen.exception.UnsupportedStackException;
 import com.pipelinegen.model.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.yaml.snakeyaml.Yaml;
 
 import java.util.List;
@@ -22,7 +25,7 @@ class TemplatePipelineGeneratorTest {
 
     private static ProjectStack typescriptNpm(boolean hasTests, boolean hasDockerfile) {
         return new ProjectStack(Language.TYPESCRIPT, "22", BuildTool.NPM,
-                List.of("react"), hasTests, hasDockerfile, "main");
+                List.of("react"), hasTests, hasDockerfile, "main", false, hasTests);
     }
 
     private static ProjectStack pythonPip(boolean hasTests) {
@@ -168,5 +171,58 @@ class TemplatePipelineGeneratorTest {
 
         assertThatThrownBy(() -> generator.generate(javascript, CiPlatform.GITLAB_CI, "main"))
                 .isInstanceOf(UnsupportedStackException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "JAVA       | 21   | MAVEN | GITLAB_CI | build,test",
+            "JAVA       | 21   | MAVEN | JENKINS   | checkout,build,test",
+            "TYPESCRIPT | 22   | NPM   | GITLAB_CI | install,build,test",
+            "TYPESCRIPT | 22   | NPM   | JENKINS   | checkout,install,build,test",
+            "PYTHON     | 3.12 | PIP   | GITLAB_CI | install,test",
+            "PYTHON     | 3.12 | PIP   | JENKINS   | checkout,install,test"
+    })
+    void rendersTheStepsUsedByTheGraph(Language language, String version, BuildTool buildTool,
+                                       CiPlatform platform, String ids) {
+        ProjectStack stack = new ProjectStack(language, version, buildTool, List.of(),
+                true, false, "main", false, buildTool == BuildTool.NPM);
+        PipelineFile file = generator.generate(stack, platform, "main");
+        List<PipelineStructure.Step> nodes = file.structure().nodes();
+
+        assertThat(nodes).extracting(PipelineStructure.Step::id).containsExactly(ids.split(","));
+        assertThat(nodes).extracting(PipelineStructure.Step::stage)
+                .allMatch(file.structure().stages()::contains);
+
+        List<String> previous = List.of();
+        String normalizedContent = file.content().replaceAll("(?m)^ +", "");
+        for (PipelineStructure.Step node : nodes) {
+            assertThat(node.needs()).containsExactlyElementsOf(previous);
+            assertThat(node.details().command().lines().map(String::stripLeading).toList())
+                    .allSatisfy(command -> assertThat(normalizedContent).contains(command));
+            previous = List.of(node.id());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(CiPlatform.class)
+    void skipsNpmTestsWhenNoRunnableScriptWasDetected(CiPlatform platform) {
+        ProjectStack stack = new ProjectStack(Language.TYPESCRIPT, "22", BuildTool.NPM, List.of(),
+                true, false, "main", false, false);
+        PipelineFile file = generator.generate(stack, platform, "main");
+
+        assertThat(file.content()).doesNotContain("npm run test");
+        assertThat(file.structure().nodes()).extracting(PipelineStructure.Step::id).doesNotContain("test");
+    }
+
+    @ParameterizedTest
+    @EnumSource(CiPlatform.class)
+    void addsDockerAfterMavenBuildWhenTestsAreAbsent(CiPlatform platform) {
+        PipelineFile file = generator.generate(javaMaven(false, true), platform, "main");
+        List<PipelineStructure.Step> nodes = file.structure().nodes();
+
+        assertThat(nodes).extracting(PipelineStructure.Step::id).doesNotContain("test");
+        assertThat(nodes.getLast().id()).isEqualTo("docker");
+        assertThat(nodes.getLast().needs()).containsExactly("build");
+        assertThat(file.content()).contains(nodes.getLast().details().command()).doesNotContain("mvn -B test");
     }
 }

@@ -1,12 +1,7 @@
-<#-- Шаблон: GitLab CI / Java / Maven.
-     Переменные: languageVersion, branch, hasTests, hasDockerfile, frameworks (см. README.md рядом).
-     Подстановка — [=имя]; переменные GitLab вида $CI_... остаются как есть. -->
 stages:
-  - build
-  - test
-<#if hasDockerfile>
-  - docker
-</#if>
+<#list stages as stage>
+  - [=stage]
+</#list>
 
 default:
   image: maven:3.9-eclipse-temurin-[=languageVersion]
@@ -27,22 +22,22 @@ workflow:
 build:
   stage: build
   script:
-    - mvn -B package -DskipTests
+    - [=steps.build[0]]
   artifacts:
     paths:
       - target/*.jar
-<#if hasTests>
+<#if steps.test??>
 
 test:
   stage: test
   script:
-    - mvn -B test
+    - [=steps.test[0]]
   artifacts:
     when: always
     reports:
       junit: target/surefire-reports/TEST-*.xml
 </#if>
-<#if hasDockerfile>
+<#if steps.docker??>
 
 docker:
   stage: docker
@@ -50,5 +45,5 @@ docker:
   services:
     - docker:27-dind
   script:
-    - docker build -t "$CI_PROJECT_NAME:$CI_COMMIT_SHORT_SHA" .
+    - [=steps.docker[0]]
 </#if>

@@ -10,28 +10,25 @@ pipeline {
     stages {
         stage('Checkout') {
             steps {
-                checkout scm
+                [=steps.checkout[0]]
             }
         }
 
-        stage('Build') {
-            steps {
-                sh '''
-                    if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-                        npm ci
-                    else
-                        npm install
-                    fi
-
-                    npm run build --if-present
-                '''
-            }
-        }
-<#if hasTests>
+                stage('Build') {
+                    steps {
+                        sh '''
+        <#list steps.install as line>
+                            [=line]
+        </#list>
+                        '''
+                        sh '[=steps.build[0]]'
+                    }
+                }
+<#if steps.test??>
 
         stage('Test') {
             steps {
-                sh 'npm run test --if-present'
+                sh '[=steps.test[0]]'
             }
         }
 </#if>

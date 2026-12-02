@@ -42,14 +42,8 @@ public class TemplatePipelineGenerator {
         try {
             Template template = freemarker.getTemplate(templatePath);
             StringWriter out = new StringWriter();
-            PipelineStructure structure = buildStructure(stack, platform);
-            Map<String, Object> model = buildModel(stack, branch);
-            if (structure != null) {
-                model.put("stageName", structure.stages().getFirst());
-                model.put("scriptCommands", structure.nodes().stream()
-                        .map(step -> step.details().command().lines().toList())
-                        .toList());
-            }
+            PipelineStructure structure = PipelinePlan.create(stack, platform);
+            Map<String, Object> model = buildModel(stack, branch, structure);
             template.process(model, out);
             return new PipelineFile(platform, platform.outputFileName(), out.toString(), structure);
         } catch (TemplateNotFoundException e) {
@@ -58,36 +52,6 @@ public class TemplatePipelineGenerator {
         } catch (IOException | TemplateException e) {
             throw new IllegalStateException("Ошибка обработки шаблона " + templatePath, e);
         }
-    }
-
-    private static PipelineStructure buildStructure(ProjectStack stack, CiPlatform platform) {
-        if (platform != CiPlatform.GITLAB_CI || stack.language() != Language.TYPESCRIPT
-                || stack.buildTool() != BuildTool.NPM) {
-            return null;
-        }
-
-        String stage = "build";
-        List<PipelineStructure.Step> nodes = new ArrayList<>();
-        nodes.add(new PipelineStructure.Step(
-                "install", "Install dependencies", stage, "install", List.of(),
-                new PipelineStructure.Details("""
-                        if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
-                            npm ci
-                        else
-                            npm install
-                        fi
-                        """.stripTrailing())));
-        nodes.add(new PipelineStructure.Step(
-                "build", "Build project", stage, "build", List.of("install"),
-                new PipelineStructure.Details("npm run build --if-present")));
-
-        if (stack.hasTests()) {
-            nodes.add(new PipelineStructure.Step(
-                    "test", "Run tests", stage, "test", List.of("build"),
-                    new PipelineStructure.Details("npm run test --if-present")));
-        }
-
-        return new PipelineStructure(List.of(stage), nodes);
     }
 
     /** gitlab-ci/java-maven.yml.ftl */
@@ -103,13 +67,21 @@ public class TemplatePipelineGenerator {
      * Переменные, доступные в шаблоне. Это «контракт» шаблонов:
      * любой шаблон может рассчитывать только на эти имена.
      */
-    private static Map<String, Object> buildModel(ProjectStack stack, String branch) {
+    private static Map<String, Object> buildModel(
+            ProjectStack stack, String branch, PipelineStructure structure
+    ) {
+        Map<String, List<String>> steps = new LinkedHashMap<>();
+        for (PipelineStructure.Step step : structure.nodes()) {
+            steps.put(step.id(), step.details().command().lines().toList());
+        }
+
         Map<String, Object> model = new HashMap<>();
         model.put("languageVersion", resolveLanguageVersion(stack));
-        model.put("frameworks", stack.frameworks());
-        model.put("hasTests", stack.hasTests());
-        model.put("hasDockerfile", stack.hasDockerfile());
         model.put("branch", branch);
+        model.put("stages", structure.stages());
+        model.put("stageName", structure.stages().getFirst());
+        model.put("steps", steps);
+        model.put("scriptCommands", List.copyOf(steps.values()));
         return model;
     }
 
