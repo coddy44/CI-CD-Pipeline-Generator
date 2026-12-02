@@ -1,0 +1,31 @@
+# Локальный запуск всего сервиса: docker compose up --build
+# Открыть: http://localhost:8081
+services:
+  backend:
+    build: ./backend
+    environment:
+      # Сколько памяти отдаём JVM; общий лимит контейнера задан ниже
+      JAVA_OPTS: "-XX:MaxRAMPercentage=75"
+      # Для работы без сети (заглушка анализатора): SPRING_PROFILES_ACTIVE=stub docker compose up --build
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+    mem_limit: 768m
+    tmpfs:
+      - /tmp:size=512m   # сюда клонируются репозитории; ограничивает занимаемый диск
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend:8080
+    ports:
+      - "8081:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
