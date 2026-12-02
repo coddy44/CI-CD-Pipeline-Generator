@@ -9,6 +9,9 @@ import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.longThat;
+import static org.mockito.Mockito.*;
 
 class CloneProcessTest {
     @Test
@@ -31,6 +34,20 @@ class CloneProcessTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test
+    void destroysWorkerAndUsesBoundedWaitEvenWhenDescendantLookupFails() throws InterruptedException {
+        Process worker = mock(Process.class);
+        when(worker.isAlive()).thenReturn(true);
+        when(worker.descendants()).thenThrow(new SecurityException("cannot list descendants"));
+
+        assertThrows(RepositoryTimeoutException.class, () -> CloneProcess.await(worker, System.nanoTime()));
+
+        verify(worker).destroyForcibly();
+        verify(worker).waitFor(longThat(nanos -> nanos > 0 && nanos <= TimeUnit.SECONDS.toNanos(1)),
+                eq(TimeUnit.NANOSECONDS));
+        verify(worker, never()).waitFor();
     }
 
     private static Process startWorker() throws IOException {

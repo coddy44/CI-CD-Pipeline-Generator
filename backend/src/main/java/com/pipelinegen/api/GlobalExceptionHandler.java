@@ -2,6 +2,7 @@ package com.pipelinegen.api;
 
 import com.pipelinegen.api.dto.ErrorResponse;
 import com.pipelinegen.exception.RepositoryAccessException;
+import com.pipelinegen.exception.RepositoryBusyException;
 import com.pipelinegen.exception.RepositoryLimitException;
 import com.pipelinegen.exception.RepositoryTimeoutException;
 import com.pipelinegen.exception.UnsupportedStackException;
@@ -48,6 +49,12 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
     public ErrorResponse handleRepositorySize(RepositoryLimitException e) {
         return ErrorResponse.of("REPOSITORY_TOO_LARGE", e.getMessage());
+    }
+
+    @ExceptionHandler(RepositoryBusyException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ErrorResponse handleRepositoryBusy(RepositoryBusyException e) {
+        return ErrorResponse.of("REPOSITORY_BUSY", e.getMessage());
     }
 
     @ExceptionHandler(RepositoryTimeoutException.class)

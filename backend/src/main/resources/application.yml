@@ -12,6 +12,7 @@ app:
     timeout-seconds: 30
     total-timeout-seconds: 60
     max-clone-bytes: 104857600
+    max-concurrent-clones: 2
   cors:
     allowed-origins: http://localhost:3000,http://localhost:5173
 

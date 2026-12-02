@@ -12,6 +12,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Блокировка вне каталога клона позволяет чистить остатки даже на Windows. */
 final class RepositoryWorkspace implements AutoCloseable {
@@ -21,14 +23,22 @@ final class RepositoryWorkspace implements AutoCloseable {
     private final Path directory;
     private final Path lockPath;
     private final FileChannel channel;
+    private final Runnable releaseSlot;
+    private final AtomicBoolean closed = new AtomicBoolean();
+    private Process worker;
 
-    private RepositoryWorkspace(Path directory, Path lockPath, FileChannel channel) {
+    private RepositoryWorkspace(Path directory, Path lockPath, FileChannel channel, Runnable releaseSlot) {
         this.directory = directory;
         this.lockPath = lockPath;
         this.channel = channel;
+        this.releaseSlot = releaseSlot;
     }
 
     static RepositoryWorkspace create(Path root) throws IOException {
+        return create(root, () -> {});
+    }
+
+    static RepositoryWorkspace create(Path root, Runnable releaseSlot) throws IOException {
         Files.createDirectories(root);
         Path directory = root.resolve(PREFIX + UUID.randomUUID());
         Path lockPath = lockPath(directory);
@@ -37,7 +47,7 @@ final class RepositoryWorkspace implements AutoCloseable {
             // Захватываем блокировку до появления каталога, который может увидеть уборщик.
             channel.lock();
             Files.createDirectory(directory);
-            return new RepositoryWorkspace(directory, lockPath, channel);
+            return new RepositoryWorkspace(directory, lockPath, channel, releaseSlot);
         } catch (IOException | RuntimeException e) {
             try {
                 channel.close();
@@ -53,12 +63,49 @@ final class RepositoryWorkspace implements AutoCloseable {
         return directory;
     }
 
+    void attachWorker(Process worker) {
+        this.worker = worker;
+    }
+
     @Override
     public void close() throws IOException {
-        try (channel) {
-            ClonedRepository.deleteDirectory(directory);
+        if (!closed.compareAndSet(false, true)) {
+            return;
         }
-        Files.deleteIfExists(lockPath);
+        if (worker != null && worker.isAlive()) {
+            Thread.startVirtualThread(this::closeAfterWorkerExit);
+            return;
+        }
+        closeFiles();
+    }
+
+    private void closeAfterWorkerExit() {
+        boolean interrupted = false;
+        try {
+            while (worker.isAlive()) {
+                try {
+                    worker.waitFor(1, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            closeFiles();
+        } catch (IOException e) {
+            log.warn("Не удалось удалить временную копию {}", directory, e);
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private void closeFiles() throws IOException {
+        try {
+            try (channel) {
+                ClonedRepository.deleteDirectory(directory);
+            }
+            Files.deleteIfExists(lockPath);
+        } finally {
+            releaseSlot.run();
+        }
     }
 
     static void cleanAbandoned(Path root) {

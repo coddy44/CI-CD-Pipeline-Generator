@@ -1,6 +1,7 @@
 package com.pipelinegen.analyzer;
 
 import com.pipelinegen.exception.RepositoryAccessException;
+import com.pipelinegen.exception.RepositoryBusyException;
 import com.pipelinegen.exception.RepositoryLimitException;
 import com.pipelinegen.exception.RepositoryTimeoutException;
 import org.eclipse.jgit.api.Git;
@@ -16,12 +17,17 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 class JGitRepositoryClientTest {
+    private static final String URL = "https://github.com/owner/repo";
     @TempDir
     Path root;
 
@@ -121,22 +127,75 @@ class JGitRepositoryClientTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void cleansWorkspaceAndLockAfterCloneLimit(boolean timeout) throws Exception {
-        String url = "https://github.com/owner/repo";
-        var client = new JGitRepositoryClient(root, 30, 60, 4096L);
+        var client = new JGitRepositoryClient(root, 30, 60, 4096L, 1);
         RuntimeException failure = timeout ? new RepositoryTimeoutException("timeout")
                 : new RepositoryLimitException("size");
 
         try (var worker = mockStatic(CloneProcess.class)) {
-            worker.when(() -> CloneProcess.run(any(Path.class), eq(url), isNull(), eq(4096L), eq(30), anyLong()))
+            worker.when(() -> CloneProcess.run(any(RepositoryWorkspace.class), eq(URL), isNull(), eq(4096L), eq(30), anyLong()))
                     .thenAnswer(call -> {
-                        Path directory = call.getArgument(0);
-                        Files.writeString(directory.resolve("partial.txt"), "partial clone");
+                        RepositoryWorkspace workspace = call.getArgument(0);
+                        Files.writeString(workspace.directory().resolve("partial.txt"), "partial clone");
                         throw failure;
                     });
-            assertSame(failure, assertThrows(failure.getClass(), () -> client.cloneRepository(url, null)));
+            assertSame(failure, assertThrows(failure.getClass(), () -> client.cloneRepository(URL, null)));
+            assertSame(failure, assertThrows(failure.getClass(), () -> client.cloneRepository(URL, null)));
         }
         try (var entries = Files.list(root)) {
             assertEquals(0L, entries.count());
+        }
+    }
+
+    @Test
+    void rejectsAnotherCloneUntilTheFirstCopyIsClosed() throws Exception {
+        var client = new JGitRepositoryClient(root, 30, 60, 4096L, 1);
+        try (var worker = mockStatic(CloneProcess.class)) {
+            worker.when(() -> CloneProcess.run(any(RepositoryWorkspace.class), eq(URL), isNull(), eq(4096L), eq(30), anyLong()))
+                    .thenAnswer(call -> {
+                        RepositoryWorkspace workspace = call.getArgument(0);
+                        Files.createDirectory(workspace.directory().resolve(CloneWorker.FILES));
+                        return "main";
+                    });
+            try (var clone = client.cloneRepository(URL, null)) {
+                assertThrows(RepositoryBusyException.class, () -> client.cloneRepository(URL, null));
+                try (var entries = Files.list(root)) {
+                    assertEquals(2L, entries.count());
+                }
+            }
+            try (var clone = client.cloneRepository(URL, null)) {
+                assertEquals("main", clone.defaultBranch());
+            }
+        }
+    }
+
+    @Test
+    void defersWorkspaceDeletionAndSlotReleaseWhileWorkerIsAlive() throws Exception {
+        var exit = new CountDownLatch(1);
+        var waitingAfterInterrupt = new CountDownLatch(1);
+        var released = new CountDownLatch(1);
+        Process worker = mock(Process.class);
+        when(worker.isAlive()).thenAnswer(call -> exit.getCount() > 0);
+        when(worker.waitFor(1, TimeUnit.SECONDS)).thenThrow(new InterruptedException()).thenAnswer(call -> {
+            waitingAfterInterrupt.countDown();
+            return exit.await(1, TimeUnit.SECONDS);
+        });
+
+        try (var workspace = RepositoryWorkspace.create(root, released::countDown)) {
+            Path file = Files.createFile(workspace.directory().resolve("in-progress.txt"));
+            Path lock = workspace.directory().resolveSibling(workspace.directory().getFileName() + ".lock");
+            workspace.attachWorker(worker);
+            try {
+                workspace.close();
+                assertTrue(waitingAfterInterrupt.await(5, TimeUnit.SECONDS));
+                assertTrue(Files.exists(file));
+                assertTrue(Files.exists(lock));
+                assertEquals(1L, released.getCount());
+            } finally {
+                exit.countDown();
+            }
+            assertTrue(released.await(5, TimeUnit.SECONDS));
+            assertFalse(Files.exists(file));
+            assertFalse(Files.exists(lock));
         }
     }
 

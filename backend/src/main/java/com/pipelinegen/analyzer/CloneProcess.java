@@ -4,6 +4,8 @@ import com.pipelinegen.PipelineGeneratorApplication;
 import com.pipelinegen.exception.RepositoryAccessException;
 import com.pipelinegen.exception.RepositoryLimitException;
 import com.pipelinegen.exception.RepositoryTimeoutException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
@@ -13,24 +15,29 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 final class CloneProcess {
+    private static final Logger log = LoggerFactory.getLogger(CloneProcess.class);
+    private static final long TERMINATION_WAIT_NANOS = TimeUnit.SECONDS.toNanos(1);
+
     private CloneProcess() {
     }
 
-    static String run(Path workspace, String remote, String branch, long maximumBytes, int networkSeconds,
+    static String run(RepositoryWorkspace workspace, String remote, String branch, long maximumBytes, int networkSeconds,
                       long deadlineNanos) throws IOException {
         if (deadlineNanos - System.nanoTime() <= 0) throw timeout();
-        var processBuilder = new ProcessBuilder(javaCommand(workspace, remote, branch, maximumBytes, networkSeconds));
+        Path directory = workspace.directory();
+        var processBuilder = new ProcessBuilder(javaCommand(directory, remote, branch, maximumBytes, networkSeconds));
         processBuilder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         processBuilder.redirectError(ProcessBuilder.Redirect.DISCARD);
         processBuilder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
-        processBuilder.environment().put("XDG_CONFIG_HOME", workspace.resolve("config").toString());
-        processBuilder.environment().put("XDG_CACHE_HOME", workspace.resolve("cache").toString());
+        processBuilder.environment().put("XDG_CONFIG_HOME", directory.resolve("config").toString());
+        processBuilder.environment().put("XDG_CACHE_HOME", directory.resolve("cache").toString());
 
         Process process = processBuilder.start();
+        workspace.attachWorker(process);
         try (var input = process.getOutputStream()) {
             switch (await(process, deadlineNanos)) {
                 case 0 -> {
-                    Path status = workspace.resolve(CloneWorker.RESULT);
+                    Path status = directory.resolve(CloneWorker.RESULT);
                     if (Files.size(status) > CloneWorker.MAX_BRANCH_LENGTH * 4L) {
                         throw new IOException("Некорректный результат загрузчика репозитория");
                     }
@@ -57,19 +64,35 @@ final class CloneProcess {
             throw new IOException("Ожидание загрузки репозитория прервано", e);
         } finally {
             if (process.isAlive()) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
+                destroyProcessTree(process);
                 waitForTermination(process);
             }
         }
     }
 
+    private static void destroyProcessTree(Process process) {
+        try (var descendants = process.descendants()) {
+            descendants.forEach(ProcessHandle::destroyForcibly);
+        } catch (RuntimeException e) {
+            log.warn("Не удалось остановить дочерние процессы загрузчика репозитория", e);
+        } finally {
+            try {
+                process.destroyForcibly();
+            } catch (RuntimeException e) {
+                log.warn("Не удалось принудительно остановить загрузчик репозитория", e);
+            }
+        }
+    }
+
     private static void waitForTermination(Process process) {
+        long deadline = System.nanoTime() + TERMINATION_WAIT_NANOS;
         boolean interrupted = Thread.interrupted();
         try {
             while (process.isAlive()) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) return;
                 try {
-                    process.waitFor();
+                    if (!process.waitFor(remaining, TimeUnit.NANOSECONDS)) return;
                 } catch (InterruptedException e) {
                     interrupted = true;
                 }

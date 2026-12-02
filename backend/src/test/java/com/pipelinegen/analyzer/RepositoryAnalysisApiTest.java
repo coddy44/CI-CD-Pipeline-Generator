@@ -2,6 +2,7 @@ package com.pipelinegen.analyzer;
 
 import com.pipelinegen.api.GlobalExceptionHandler;
 import com.pipelinegen.api.PipelineController;
+import com.pipelinegen.exception.RepositoryBusyException;
 import com.pipelinegen.exception.RepositoryLimitException;
 import com.pipelinegen.exception.RepositoryTimeoutException;
 import com.pipelinegen.generator.TemplatePipelineGenerator;
@@ -86,10 +87,13 @@ class RepositoryAnalysisApiTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"422, REPOSITORY_TOO_LARGE", "504, REPOSITORY_TIMEOUT"})
+    @CsvSource({"422, REPOSITORY_TOO_LARGE", "504, REPOSITORY_TIMEOUT", "503, REPOSITORY_BUSY"})
     void reportsCloneLimitFailures(int statusCode, String code) throws Exception {
-        RuntimeException failure = statusCode == 422 ? new RepositoryLimitException("size")
-                : new RepositoryTimeoutException("deadline");
+        RuntimeException failure = switch (statusCode) {
+            case 422 -> new RepositoryLimitException("size");
+            case 503 -> new RepositoryBusyException();
+            default -> new RepositoryTimeoutException("deadline");
+        };
         when(client.cloneRepository(URL, null)).thenThrow(failure);
 
         api.perform(post("/api/v1/pipelines/generate").contentType(MediaType.APPLICATION_JSON)
