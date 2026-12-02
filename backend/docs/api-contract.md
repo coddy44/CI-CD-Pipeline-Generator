@@ -1,9 +1,9 @@
 # Контракт API CI/CD Pipeline Generator
 
 Сервис анализирует публичный Git-репозиторий и возвращает обнаруженный стек,
-текст конфигурации для выбранной CI-платформы и структуру для визуализации.
-Запрос выполняется синхронно: ответ приходит после клонирования, анализа и
-генерации файла. Запуск пайплайна выполняется отдельно в GitLab CI или Jenkins.
+текст файла для выбранной CI-платформы и структуру для визуализации.
+Запрос выполняется синхронно: ответ приходит после клонирования, анализа
+и генерации. Сгенерированный файл запускается в выбранной CI-системе.
 
 ## Локальный запуск
 
@@ -17,8 +17,7 @@
 - Swagger UI — [localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
 - Спецификация OpenAPI — [localhost:8080/v3/api-docs](http://localhost:8080/v3/api-docs)
 
-Тело запроса и ответы API передаются в JSON. Для `POST` отправляйте
-заголовок `Content-Type: application/json`.
+Для `POST` отправляйте JSON с заголовком `Content-Type: application/json`.
 
 ## Сгенерировать пайплайн
 
@@ -28,18 +27,18 @@
 
 | Поле | Тип | Обязательное | Описание |
 |------|-----|--------------|----------|
-| `repoUrl` | строка | да | HTTPS-ссылка на публичный репозиторий на `github.com` или `gitlab.com` в формате `https://host/owner/repo`. |
-| `branch` | строка | нет | Имя ветки для анализа, например `main` или `feature/build`. Если поле отсутствует или пустое, сервис использует ветку репозитория по умолчанию. |
-| `ciPlatform` | строка | да | `GITLAB_CI` или `JENKINS`. |
+| `repoUrl` | строка | да | HTTPS-ссылка на публичный репозиторий `github.com` или `gitlab.com` в формате `https://host/owner/repo`. |
+| `branch` | строка | нет | Ветка для анализа, например `main` или `feature/build`. Если поле отсутствует или пустое, сервис анализирует ветку репозитория по умолчанию. |
+| `ciPlatform` | строка | да | `GITLAB_CI`, `JENKINS` или `GITHUB_ACTIONS`. |
 
-Пример запроса:
+Пример запроса для GitHub Actions:
 
 ```bash
 curl -sS -X POST http://localhost:8080/api/v1/pipelines/generate \
   -H 'Content-Type: application/json' \
   -d '{
     "repoUrl": "https://github.com/actions/typescript-action",
-    "ciPlatform": "GITLAB_CI"
+    "ciPlatform": "GITHUB_ACTIONS"
   }'
 ```
 
@@ -47,7 +46,7 @@ curl -sS -X POST http://localhost:8080/api/v1/pipelines/generate \
 
 `200 OK`
 
-Пример ответа для TypeScript/npm на GitLab CI. Версия Node.js и набор шагов
+Пример для TypeScript/npm на GitHub Actions. Версия Node.js и набор шагов
 зависят от содержимого репозитория.
 
 ```json
@@ -65,18 +64,38 @@ curl -sS -X POST http://localhost:8080/api/v1/pipelines/generate \
     "hasNpmTestScript": true
   },
   "pipeline": {
-    "platform": "GITLAB_CI",
-    "fileName": ".gitlab-ci.yml",
-    "content": "stages:\n    - build\n\ndefault:\n    image: node:24.4.0\n\nbuild:\n    stage: build\n    script:\n        - |-\n            if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then\n                npm ci\n            else\n                npm install\n            fi\n        - |-\n            npm run build --if-present\n        - |-\n            npm run test --if-present\n",
+    "platform": "GITHUB_ACTIONS",
+    "fileName": "ci.yml",
+    "content": "name: CI\n\"on\": [push, pull_request]\n\npermissions:\n  contents: read\n\njobs:\n  ci:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: Checkout\n        uses: actions/checkout@v7\n        with:\n          persist-credentials: false\n      - name: Set up runtime\n        uses: actions/setup-node@v7\n        with:\n          node-version: '24.4.0'\n          package-manager-cache: false\n      - name: Install dependencies\n        run: |-\n          if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then\n              npm ci\n          else\n              npm install\n          fi\n      - name: Build project\n        run: |-\n          npm run build --if-present\n      - name: Run tests\n        run: |-\n          npm run test --if-present\n",
     "structure": {
-      "stages": ["build"],
+      "stages": ["ci"],
       "nodes": [
+        {
+          "id": "checkout",
+          "label": "Checkout",
+          "stage": "ci",
+          "actionType": "checkout",
+          "needs": [],
+          "details": {
+            "command": "uses: actions/checkout@v7\nwith:\n  persist-credentials: false"
+          }
+        },
+        {
+          "id": "setup",
+          "label": "Set up runtime",
+          "stage": "ci",
+          "actionType": "setup",
+          "needs": ["checkout"],
+          "details": {
+            "command": "uses: actions/setup-node@v7\nwith:\n  node-version: '24.4.0'\n  package-manager-cache: false"
+          }
+        },
         {
           "id": "install",
           "label": "Install dependencies",
-          "stage": "build",
+          "stage": "ci",
           "actionType": "install",
-          "needs": [],
+          "needs": ["setup"],
           "details": {
             "command": "if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then\n    npm ci\nelse\n    npm install\nfi"
           }
@@ -84,7 +103,7 @@ curl -sS -X POST http://localhost:8080/api/v1/pipelines/generate \
         {
           "id": "build",
           "label": "Build project",
-          "stage": "build",
+          "stage": "ci",
           "actionType": "build",
           "needs": ["install"],
           "details": {
@@ -94,7 +113,7 @@ curl -sS -X POST http://localhost:8080/api/v1/pipelines/generate \
         {
           "id": "test",
           "label": "Run tests",
-          "stage": "build",
+          "stage": "ci",
           "actionType": "test",
           "needs": ["build"],
           "details": {
@@ -112,7 +131,7 @@ curl -sS -X POST http://localhost:8080/api/v1/pipelines/generate \
 
 | Поле | Описание |
 |------|----------|
-| `language` | Язык проекта. Для поддерживаемых шаблонов это `JAVA`, `TYPESCRIPT` или `PYTHON`. |
+| `language` | Язык проекта: `JAVA`, `TYPESCRIPT` или `PYTHON` для поддерживаемых стеков. |
 | `languageVersion` | Версия Java, Node.js или Python. Для TypeScript поле содержит версию **Node.js**. |
 | `buildTool` | Система сборки или менеджер пакетов: `MAVEN`, `NPM` или `PIP`. |
 | `frameworks` | Массив распознанных фреймворков. Может быть пустым. |
@@ -124,32 +143,47 @@ curl -sS -X POST http://localhost:8080/api/v1/pipelines/generate \
 
 Если анализатор не определил версию среды, сервис использует Java `21`,
 Node.js `22` или Python `3.12` в зависимости от стека и сообщает об этом
-в массиве `warnings`. Для npm шаг тестирования включается по
-`hasNpmTestScript`. Если тестовые файлы найдены, а рабочего скрипта `test`
-нет, API возвращает предупреждение.
+в `warnings`. Для npm шаг тестирования включается по `hasNpmTestScript`.
+Если тестовые файлы есть, а рабочего скрипта `test` нет, API возвращает
+предупреждение.
+
+`repoUrl` в ответе содержит исходную ссылку. `warnings` — массив текстовых
+предупреждений. Если предупреждений нет, возвращается `[]`.
 
 ### Сгенерированный файл и граф `pipeline`
 
 | Поле | Описание |
 |------|----------|
 | `platform` | Выбранная CI-платформа. |
-| `fileName` | Имя готового файла: `.gitlab-ci.yml` для GitLab CI или `Jenkinsfile` для Jenkins. |
-| `content` | Полный текст файла, который можно скопировать или скачать. |
-| `structure.stages` | Имена этапов в порядке выполнения. |
+| `fileName` | Имя файла для скачивания. |
+| `content` | Полный текст файла. |
+| `structure.stages` | Имена этапов в порядке выполнения. Для GitHub Actions это имя job `ci`. |
 | `structure.nodes` | Шаги пайплайна в порядке выполнения. |
 
-Каждый узел содержит `id`, подпись `label`, имя этапа `stage`, тип действия
-`actionType`, зависимости `needs` и команду `details.command`. Поле `needs`
-содержит идентификаторы шагов, от которых зависит текущий узел. Пустой массив
-означает, что у узла нет предшественников.
+| Платформа | `fileName` | Путь в целевом репозитории |
+|-----------|------------|----------------------------|
+| `GITLAB_CI` | `.gitlab-ci.yml` | `.gitlab-ci.yml` |
+| `JENKINS` | `Jenkinsfile` | `Jenkinsfile` |
+| `GITHUB_ACTIONS` | `ci.yml` | `.github/workflows/ci.yml` |
 
-Несколько шагов могут относиться к одному этапу. Например, установка
-зависимостей, сборка и тестирование TypeScript/npm выполняются внутри одного
-GitLab job `build`. Текст `content` и граф `structure` строятся из одной модели.
-Если условный шаг не включён в неё, он отсутствует и в файле, и в графе.
+Узел графа содержит следующие поля:
 
-`repoUrl` в ответе содержит исходную ссылку, а `warnings` — массив текстовых
-предупреждений. Если предупреждений нет, API возвращает `[]`.
+| Поле | Описание |
+|------|----------|
+| `id` | Уникальный идентификатор шага в пайплайне. |
+| `label` | Подпись шага для интерфейса. |
+| `stage` | Имя этапа или job, к которому относится шаг. |
+| `actionType` | Тип действия, например `checkout`, `setup`, `install`, `build`, `test` или `docker`. |
+| `needs` | Идентификаторы шагов, от которых зависит текущий узел. Пустой массив означает отсутствие предшественников. |
+| `details.command` | Команда или инструкция CI-системы. Для GitHub Actions это может быть блок `uses` с параметрами `with`. |
+
+Несколько шагов могут относиться к одному этапу. Текст `content` и граф
+`structure` строятся из одной модели. Условные шаги включаются в оба
+представления одновременно.
+
+GitHub Actions workflow запускается по событиям `push` и `pull_request`.
+Поле `branch` в запросе выбирает версию репозитория для анализа. В workflow
+GitHub Actions фильтр по этому полю не добавляется.
 
 ## Получить поддерживаемые платформы и стеки
 
@@ -159,7 +193,7 @@ GitLab job `build`. Текст `content` и граф `structure` строятс�
 
 ```json
 {
-  "platforms": ["GITLAB_CI", "JENKINS"],
+  "platforms": ["GITLAB_CI", "JENKINS", "GITHUB_ACTIONS"],
   "stacks": [
     { "language": "JAVA", "buildTool": "MAVEN" },
     { "language": "TYPESCRIPT", "buildTool": "NPM" },
@@ -168,7 +202,7 @@ GitLab job `build`. Текст `content` и граф `structure` строятс�
 }
 ```
 
-Каждый из трёх стеков поддерживается на обеих платформах.
+Каждый из трёх стеков поддерживается на всех трёх платформах.
 
 ## Проверить состояние сервиса
 

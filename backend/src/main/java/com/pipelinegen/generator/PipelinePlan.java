@@ -2,6 +2,7 @@ package com.pipelinegen.generator;
 
 import com.pipelinegen.exception.UnsupportedStackException;
 import com.pipelinegen.model.CiPlatform;
+import com.pipelinegen.model.Language;
 import com.pipelinegen.model.PipelineStructure;
 import com.pipelinegen.model.PipelineStructure.Details;
 import com.pipelinegen.model.PipelineStructure.Step;
@@ -29,17 +30,22 @@ final class PipelinePlan {
     private PipelinePlan() {
     }
 
-    static PipelineStructure create(ProjectStack stack, CiPlatform platform) {
+    static PipelineStructure create(ProjectStack stack, CiPlatform platform, String languageVersion) {
         List<Step> steps = new ArrayList<>();
-        boolean jenkins = platform == CiPlatform.JENKINS;
-        if (jenkins) {
+        if (platform == CiPlatform.JENKINS) {
             add(steps, "checkout", "Checkout", "Checkout", "checkout scm");
+        } else if (platform == CiPlatform.GITHUB_ACTIONS) {
+            add(steps, "checkout", "Checkout", "ci", """
+                    uses: actions/checkout@v7
+                    with:
+                      persist-credentials: false""");
+            add(steps, "setup", "Set up runtime", "ci", githubSetup(stack.language(), languageVersion));
         }
 
         switch (stack.language()) {
-            case JAVA -> addMavenSteps(steps, stack, jenkins);
-            case TYPESCRIPT -> addNpmSteps(steps, stack, jenkins);
-            case PYTHON -> addPipSteps(steps, stack, jenkins);
+            case JAVA -> addMavenSteps(steps, stack, platform);
+            case TYPESCRIPT -> addNpmSteps(steps, stack, platform);
+            case PYTHON -> addPipSteps(steps, stack, platform);
             case JAVASCRIPT -> throw new UnsupportedStackException("Для JavaScript нет шаблона");
         }
 
@@ -47,33 +53,64 @@ final class PipelinePlan {
         return new PipelineStructure(stages, steps);
     }
 
-    private static void addMavenSteps(List<Step> steps, ProjectStack stack, boolean jenkins) {
-        add(steps, "build", "Build project", jenkins ? "Build" : "build", "mvn -B package -DskipTests");
+    private static void addMavenSteps(List<Step> steps, ProjectStack stack, CiPlatform platform) {
+        add(steps, "build", "Build project", stage(platform, "build", "Build"), "mvn -B package -DskipTests");
         if (stack.hasTests()) {
-            add(steps, "test", "Run tests", jenkins ? "Test" : "test", "mvn -B test");
+            add(steps, "test", "Run tests", stage(platform, "test", "Test"), "mvn -B test");
         }
         if (stack.hasDockerfile()) {
-            String command = jenkins ? "docker build -t app:${env.BUILD_NUMBER} ."
-                    : "docker build -t \"$CI_PROJECT_NAME:$CI_COMMIT_SHORT_SHA\" .";
-            add(steps, "docker", "Build Docker image", jenkins ? "Docker" : "docker", command);
+            String command = switch (platform) {
+                case JENKINS -> "docker build -t app:${env.BUILD_NUMBER} .";
+                case GITLAB_CI -> "docker build -t \"$CI_PROJECT_NAME:$CI_COMMIT_SHORT_SHA\" .";
+                case GITHUB_ACTIONS -> "docker build -t \"app:$GITHUB_SHA\" .";
+            };
+            add(steps, "docker", "Build Docker image", stage(platform, "docker", "Docker"), command);
         }
     }
 
-    private static void addNpmSteps(List<Step> steps, ProjectStack stack, boolean jenkins) {
-        String buildStage = jenkins ? "Build" : "build";
+    private static void addNpmSteps(List<Step> steps, ProjectStack stack, CiPlatform platform) {
+        String buildStage = stage(platform, "build", "Build");
         add(steps, "install", "Install dependencies", buildStage, NPM_INSTALL);
         add(steps, "build", "Build project", buildStage, "npm run build --if-present");
         if (stack.hasNpmTestScript()) {
-            add(steps, "test", "Run tests", jenkins ? "Test" : buildStage, "npm run test --if-present");
+            add(steps, "test", "Run tests", stage(platform, "build", "Test"), "npm run test --if-present");
         }
     }
 
-    private static void addPipSteps(List<Step> steps, ProjectStack stack, boolean jenkins) {
-        add(steps, "install", "Install dependencies", jenkins ? "Install" : "verify", PIP_INSTALL);
+    private static void addPipSteps(List<Step> steps, ProjectStack stack, CiPlatform platform) {
+        add(steps, "install", "Install dependencies", stage(platform, "verify", "Install"), PIP_INSTALL);
         if (stack.hasTests()) {
-            add(steps, "test", "Run tests", jenkins ? "Test" : "verify",
+            add(steps, "test", "Run tests", stage(platform, "verify", "Test"),
                     "python -m pip install pytest && python -m pytest");
         }
+    }
+
+    private static String stage(CiPlatform platform, String gitlab, String jenkins) {
+        return switch (platform) {
+            case GITLAB_CI -> gitlab;
+            case JENKINS -> jenkins;
+            case GITHUB_ACTIONS -> "ci";
+        };
+    }
+
+    private static String githubSetup(Language language, String version) {
+        return switch (language) {
+            case JAVA -> """
+                    uses: actions/setup-java@v6
+                    with:
+                      distribution: temurin
+                      java-version: '%s'""".formatted(version);
+            case TYPESCRIPT -> """
+                    uses: actions/setup-node@v7
+                    with:
+                      node-version: '%s'
+                      package-manager-cache: false""".formatted(version);
+            case PYTHON -> """
+                    uses: actions/setup-python@v7
+                    with:
+                      python-version: '%s'""".formatted(version);
+            case JAVASCRIPT -> throw new UnsupportedStackException("Для JavaScript нет шаблона");
+        };
     }
 
     private static void add(List<Step> steps, String id, String label, String stage, String command) {

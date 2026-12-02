@@ -42,8 +42,9 @@ public class TemplatePipelineGenerator {
         try {
             Template template = freemarker.getTemplate(templatePath);
             StringWriter out = new StringWriter();
-            PipelineStructure structure = PipelinePlan.create(stack, platform);
-            Map<String, Object> model = buildModel(stack, branch, structure);
+            String languageVersion = resolveLanguageVersion(stack);
+            PipelineStructure structure = PipelinePlan.create(stack, platform, languageVersion);
+            Map<String, Object> model = buildModel(languageVersion, branch, structure, platform);
             template.process(model, out);
             return new PipelineFile(platform, platform.outputFileName(), out.toString(), structure);
         } catch (TemplateNotFoundException e) {
@@ -68,7 +69,7 @@ public class TemplatePipelineGenerator {
      * любой шаблон может рассчитывать только на эти имена.
      */
     private static Map<String, Object> buildModel(
-            ProjectStack stack, String branch, PipelineStructure structure
+            String languageVersion, String branch, PipelineStructure structure, CiPlatform platform
     ) {
         Map<String, List<String>> steps = new LinkedHashMap<>();
         for (PipelineStructure.Step step : structure.nodes()) {
@@ -76,12 +77,18 @@ public class TemplatePipelineGenerator {
         }
 
         Map<String, Object> model = new HashMap<>();
-        model.put("languageVersion", resolveLanguageVersion(stack));
+        model.put("languageVersion", languageVersion);
         model.put("branch", branch);
         model.put("stages", structure.stages());
         model.put("stageName", structure.stages().getFirst());
         model.put("steps", steps);
         model.put("scriptCommands", List.copyOf(steps.values()));
+
+        if (platform == CiPlatform.GITHUB_ACTIONS) {
+            model.put("workflowSteps", structure.nodes().stream()
+                    .map(step -> Map.of("id", step.id(), "label", step.label(), "lines", steps.get(step.id())))
+                    .toList());
+        }
         return model;
     }
 

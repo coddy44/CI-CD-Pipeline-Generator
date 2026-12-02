@@ -180,7 +180,10 @@ class TemplatePipelineGeneratorTest {
             "TYPESCRIPT | 22   | NPM   | GITLAB_CI | install,build,test",
             "TYPESCRIPT | 22   | NPM   | JENKINS   | checkout,install,build,test",
             "PYTHON     | 3.12 | PIP   | GITLAB_CI | install,test",
-            "PYTHON     | 3.12 | PIP   | JENKINS   | checkout,install,test"
+            "PYTHON     | 3.12 | PIP   | JENKINS   | checkout,install,test",
+            "JAVA       | 21   | MAVEN | GITHUB_ACTIONS | checkout,setup,build,test",
+            "TYPESCRIPT | 22   | NPM   | GITHUB_ACTIONS | checkout,setup,install,build,test",
+            "PYTHON     | 3.12 | PIP   | GITHUB_ACTIONS | checkout,setup,install,test"
     })
     void rendersTheStepsUsedByTheGraph(Language language, String version, BuildTool buildTool,
                                        CiPlatform platform, String ids) {
@@ -224,5 +227,38 @@ class TemplatePipelineGeneratorTest {
         assertThat(nodes.getLast().id()).isEqualTo("docker");
         assertThat(nodes.getLast().needs()).containsExactly("build");
         assertThat(file.content()).contains(nodes.getLast().details().command()).doesNotContain("mvn -B test");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "JAVA, MAVEN, 21, actions/setup-java@v6, java-version",
+            "TYPESCRIPT, NPM, 22, actions/setup-node@v7, node-version",
+            "PYTHON, PIP, 3.12, actions/setup-python@v7, python-version"
+    })
+    void generatesGithubWorkflow(Language language, BuildTool tool, String version,
+                                 String setupAction, String versionKey) {
+        ProjectStack stack = new ProjectStack(language, version, tool, List.of(),
+                true, false, "main", false, tool == BuildTool.NPM);
+        PipelineFile file = generator.generate(stack, CiPlatform.GITHUB_ACTIONS, "main");
+        assertThat(file.fileName()).isEqualTo("ci.yml");
+
+        Map<String, Object> workflow = new Yaml().load(file.content());
+        assertThat(workflow.get("on")).isEqualTo(List.of("push", "pull_request"));
+        assertThat(workflow.get("permissions")).isEqualTo(Map.of("contents", "read"));
+
+        Map<?, ?> jobs = (Map<?, ?>) workflow.get("jobs");
+        Map<?, ?> job = (Map<?, ?>) jobs.get("ci");
+        List<?> steps = (List<?>) job.get("steps");
+        Map<?, ?> checkout = (Map<?, ?>) steps.get(0);
+        Map<?, ?> setup = (Map<?, ?>) steps.get(1);
+        assertThat(checkout.get("uses")).isEqualTo("actions/checkout@v7");
+        assertThat(setup.get("uses")).isEqualTo(setupAction);
+        assertThat(((Map<?, ?>) setup.get("with")).get(versionKey)).isEqualTo(version);
+        assertThat(steps).hasSize(file.structure().nodes().size());
+
+        for (int i = 2; i < steps.size(); i++) {
+            assertThat(((Map<?, ?>) steps.get(i)).get("run"))
+                    .isEqualTo(file.structure().nodes().get(i).details().command());
+        }
     }
 }
