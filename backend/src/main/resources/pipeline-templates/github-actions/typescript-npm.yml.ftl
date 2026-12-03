@@ -1,0 +1,1 @@
+<#include "_workflow.yml.ftl">

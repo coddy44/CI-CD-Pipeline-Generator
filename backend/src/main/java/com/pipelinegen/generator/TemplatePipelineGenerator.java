@@ -1,9 +1,7 @@
 package com.pipelinegen.generator;
 
 import com.pipelinegen.exception.UnsupportedStackException;
-import com.pipelinegen.model.CiPlatform;
-import com.pipelinegen.model.PipelineFile;
-import com.pipelinegen.model.ProjectStack;
+import com.pipelinegen.model.*;
 import freemarker.template.Configuration;
 import freemarker.template.Template;
 import freemarker.template.TemplateException;
@@ -13,9 +11,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.StringWriter;
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 
 /**
  * Генерирует файл пайплайна по результату анализа и FreeMarker-шаблону.
@@ -46,8 +42,11 @@ public class TemplatePipelineGenerator {
         try {
             Template template = freemarker.getTemplate(templatePath);
             StringWriter out = new StringWriter();
-            template.process(buildModel(stack, branch), out);
-            return new PipelineFile(platform, platform.outputFileName(), out.toString());
+            String languageVersion = resolveLanguageVersion(stack);
+            PipelineStructure structure = PipelinePlan.create(stack, platform, languageVersion);
+            Map<String, Object> model = buildModel(languageVersion, branch, structure, platform);
+            template.process(model, out);
+            return new PipelineFile(platform, platform.outputFileName(), out.toString(), structure);
         } catch (TemplateNotFoundException e) {
             throw new UnsupportedStackException(
                     "Нет шаблона для %s / %s / %s".formatted(platform, stack.language(), stack.buildTool()));
@@ -69,13 +68,27 @@ public class TemplatePipelineGenerator {
      * Переменные, доступные в шаблоне. Это «контракт» шаблонов:
      * любой шаблон может рассчитывать только на эти имена.
      */
-    private static Map<String, Object> buildModel(ProjectStack stack, String branch) {
+    private static Map<String, Object> buildModel(
+            String languageVersion, String branch, PipelineStructure structure, CiPlatform platform
+    ) {
+        Map<String, List<String>> steps = new LinkedHashMap<>();
+        for (PipelineStructure.Step step : structure.nodes()) {
+            steps.put(step.id(), step.details().command().lines().toList());
+        }
+
         Map<String, Object> model = new HashMap<>();
-        model.put("languageVersion", resolveLanguageVersion(stack));
-        model.put("frameworks", stack.frameworks());
-        model.put("hasTests", stack.hasTests());
-        model.put("hasDockerfile", stack.hasDockerfile());
+        model.put("languageVersion", languageVersion);
         model.put("branch", branch);
+        model.put("stages", structure.stages());
+        model.put("stageName", structure.stages().getFirst());
+        model.put("steps", steps);
+        model.put("scriptCommands", List.copyOf(steps.values()));
+
+        if (platform == CiPlatform.GITHUB_ACTIONS) {
+            model.put("workflowSteps", structure.nodes().stream()
+                    .map(step -> Map.of("id", step.id(), "label", step.label(), "lines", steps.get(step.id())))
+                    .toList());
+        }
         return model;
     }
 

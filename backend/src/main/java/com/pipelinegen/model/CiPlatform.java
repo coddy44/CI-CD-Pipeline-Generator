@@ -7,7 +7,8 @@ package com.pipelinegen.model;
 public enum CiPlatform {
 
     GITLAB_CI("gitlab-ci", ".gitlab-ci.yml", "yml"),
-    JENKINS("jenkins", "Jenkinsfile", "groovy");
+    JENKINS("jenkins", "Jenkinsfile", "groovy"),
+    GITHUB_ACTIONS("github-actions", "ci.yml", "yml");
 
     private final String templateDir;
     private final String outputFileName;
