@@ -49,8 +49,9 @@ export async function generatePipeline(
     let payload: ApiError | null = null;
     try {
       payload = (await res.json()) as ApiError;
-    } catch {}
-
+    } catch {
+      // тело ответа не JSON: ниже используем сообщение по умолчанию
+    }
     throw new BackendError(
       res.status,
       payload?.code || "UNKNOWN",
