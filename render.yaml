@@ -1,0 +1,39 @@
+services:
+  # Бэкенд (Spring Boot) собирается из Dockerfile
+  - type: web
+    name: pipegen-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /actuator/health
+    # Деплоить только если CI-проверки на GitHub зелёные
+    autoDeployTrigger: checksPass
+    envVars:
+      # На бесплатном тарифе 512 МБ памяти: небольшая куча и простой сборщик мусора
+      - key: JAVA_OPTS
+        value: "-XX:MaxRAMPercentage=65 -XX:+UseSerialGC"
+      # Адрес фронтенда, которому разрешено обращаться к API (если имя сайта изменится, поправьте здесь)
+      - key: APP_CORS_ALLOWED_ORIGINS
+        value: https://pipegen-web.onrender.com
+
+  # Фронтенд (React + Vite) отдаётся как статический сайт
+  - type: web
+    name: pipegen-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeployTrigger: checksPass
+    envVars:
+      # Адрес API зашивается в сборку (если имя сервиса изменится, поправьте здесь)
+      - key: VITE_API_URL
+        value: https://pipegen-api.onrender.com/api/v1
+      - key: NODE_VERSION
+        value: "22"
+    routes:
+      # Запасной вариант для SPA: любой путь отдаёт index.html
+      - type: rewrite
+        source: /*
+        destination: /index.html

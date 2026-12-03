@@ -20,6 +20,7 @@ USER app
 # Контейнер ограничивают снаружи (лимит памяти), JVM подстраивается под него
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75"
 EXPOSE 8080
+# Порт берётся из переменной PORT (её задаёт Render), локально по умолчанию 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-  CMD curl -fsS http://localhost:8080/actuator/health || exit 1
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]
+  CMD curl -fsS http://localhost:${PORT:-8080}/actuator/health || exit 1
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -Dserver.port=${PORT:-8080} -jar app.jar"]
