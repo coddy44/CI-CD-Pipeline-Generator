@@ -2,10 +2,15 @@ package com.pipelinegen.analyzer;
 
 import com.pipelinegen.api.GlobalExceptionHandler;
 import com.pipelinegen.api.PipelineController;
+import com.pipelinegen.exception.RepositoryBusyException;
+import com.pipelinegen.exception.RepositoryLimitException;
+import com.pipelinegen.exception.RepositoryTimeoutException;
 import com.pipelinegen.generator.TemplatePipelineGenerator;
 import com.pipelinegen.service.PipelineService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -45,8 +50,8 @@ class RepositoryAnalysisApiTest {
             Files.writeString(directory.resolve("pom.xml"), "<project><artifactId>app</artifactId></project>");
             Files.createDirectories(directory.resolve("src/main/java"));
             Files.createFile(directory.resolve("src/main/java/App.java"));
-            when(client.cloneRepository(URL, "feature/build")).thenReturn(new ClonedRepository(workspace, "feature/build"));
-            when(client.defaultBranch(URL)).thenReturn("main");
+            when(client.cloneRepository(URL, "feature/build"))
+                    .thenReturn(new ClonedRepository(workspace, directory, "feature/build", "main"));
 
             api.perform(post("/api/v1/pipelines/generate").contentType(MediaType.APPLICATION_JSON)
                             .content("""
@@ -68,7 +73,8 @@ class RepositoryAnalysisApiTest {
         Path directory = workspace.directory();
         try (workspace) {
             Files.writeString(directory.resolve("pom.xml"), "<project>");
-            when(client.cloneRepository(URL, null)).thenReturn(new ClonedRepository(workspace, "main"));
+            when(client.cloneRepository(URL, null))
+                    .thenReturn(new ClonedRepository(workspace, directory, "main", "main"));
 
             api.perform(post("/api/v1/pipelines/generate").contentType(MediaType.APPLICATION_JSON)
                             .content("""
@@ -78,5 +84,23 @@ class RepositoryAnalysisApiTest {
                     .andExpect(jsonPath("$.code").value("UNSUPPORTED_STACK"));
             assertThat(directory).doesNotExist();
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"422, REPOSITORY_TOO_LARGE", "504, REPOSITORY_TIMEOUT", "503, REPOSITORY_BUSY"})
+    void reportsCloneLimitFailures(int statusCode, String code) throws Exception {
+        RuntimeException failure = switch (statusCode) {
+            case 422 -> new RepositoryLimitException("size");
+            case 503 -> new RepositoryBusyException();
+            default -> new RepositoryTimeoutException("deadline");
+        };
+        when(client.cloneRepository(URL, null)).thenThrow(failure);
+
+        api.perform(post("/api/v1/pipelines/generate").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"repoUrl":"https://github.com/owner/repo","ciPlatform":"GITLAB_CI"}
+                                """))
+                .andExpect(status().is(statusCode))
+                .andExpect(jsonPath("$.code").value(code));
     }
 }

@@ -14,20 +14,28 @@ import java.nio.file.attribute.DosFileAttributeView;
 public final class ClonedRepository implements AutoCloseable {
 
     private final RepositoryWorkspace workspace;
+    private final Path directory;
     private final String branch;
+    private final String defaultBranch;
 
-    ClonedRepository(RepositoryWorkspace workspace, String branch) {
+    ClonedRepository(RepositoryWorkspace workspace, Path directory, String branch, String defaultBranch) {
         this.workspace = workspace;
+        this.directory = directory;
         this.branch = branch;
+        this.defaultBranch = defaultBranch;
     }
 
     public Path directory() {
-        return workspace.directory();
+        return directory;
     }
 
     /** Фактически полученная ветка; не обязательно ветка репозитория по умолчанию. */
     public String branch() {
         return branch;
+    }
+
+    public String defaultBranch() {
+        return defaultBranch;
     }
 
     @Override
