@@ -8,9 +8,9 @@ import type {
 const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8080/api/v1";
 
 export class BackendError extends Error {
-  status: number
-  code: string
-  details: string[]
+  status: number;
+  code: string;
+  details: string[];
 
   constructor(
     status: number,
@@ -18,12 +18,11 @@ export class BackendError extends Error {
     message: string,
     details: string[] = [],
   ) {
-    super(message)
-    this.name = 'BackendError'
-    
-    this.status = status
-    this.code = code
-    this.details = details
+    super(message);
+    this.name = "BackendError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
   }
 }
 
@@ -50,8 +49,9 @@ export async function generatePipeline(
     let payload: ApiError | null = null;
     try {
       payload = (await res.json()) as ApiError;
-    } catch {}
-
+    } catch {
+      // тело ответа не JSON: ниже используем сообщение по умолчанию
+    }
     throw new BackendError(
       res.status,
       payload?.code || "UNKNOWN",
