@@ -185,6 +185,14 @@ select option {
   animation: shimmer 1.6s linear infinite;
 }
 
+.react-flow {
+  --xy-background-color: transparent;
+}
+
+.react-flow__node {
+  cursor: pointer;
+}
+
 @keyframes twinkle {
   from {
     opacity: 0.55;
