@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -13,36 +13,21 @@ import {
 } from "@xyflow/react";
 import type { Edge, Node } from "@xyflow/react";
 import dagre from "@dagrejs/dagre";
-import type { DetectedStack, Pipeline } from "../api/types";
+import type { DetectedStack, Pipeline, PipelineStructure } from "../api/types";
 import { CustomPipelineNode } from "./CustomPipelineNode";
+import { NodeInspector } from "./NodeInspector";
 import { StackBadges } from "./StackBadges";
 
 const nodeTypes = { custom: CustomPipelineNode };
 
-const MOCK_STRUCTURE = {
-  stages: ["build", "test", "deploy"],
-  nodes: [
-    { id: "checkout", label: "Checkout", needs: [] },
-    { id: "build", label: "Build Project", needs: ["checkout"] },
-    { id: "test", label: "Run Tests", needs: ["build"] },
-    { id: "lint", label: "Run Linter", needs: ["build"] },
-    { id: "deploy", label: "Deploy App", needs: ["test", "lint"] },
-  ],
-};
-
 const NODE_WIDTH = 192;
 const NODE_HEIGHT = 68;
-
-interface StructureNode {
-  id: string;
-  label: string;
-  needs?: string[];
-}
 
 interface PipelineGraphProps {
   pipeline: Pipeline | null;
   stack: DetectedStack | null;
   isLoading: boolean;
+  isDemo?: boolean;
 }
 
 function getLayoutedElements(nodes: Node[], edges: Edge[], direction = "LR") {
@@ -69,12 +54,17 @@ function getLayoutedElements(nodes: Node[], edges: Edge[], direction = "LR") {
   return { nodes: layoutedNodes, edges };
 }
 
-function buildElements(structure: { nodes: StructureNode[] }) {
+function buildElements(structure: PipelineStructure, onInspect: (id: string) => void) {
   const rawNodes: Node[] = structure.nodes.map((node) => ({
     id: node.id,
     type: "custom",
     position: { x: 0, y: 0 },
-    data: { label: node.label },
+    data: {
+      label: node.label,
+      stepId: node.id,
+      actionType: node.actionType || node.id,
+      onInspect,
+    },
   }));
   const rawEdges: Edge[] = structure.nodes.flatMap((node) =>
     (node.needs ?? []).map((needId) => ({
@@ -103,60 +93,95 @@ export function PipelineGraph(props: PipelineGraphProps) {
   );
 }
 
-function GraphCanvas({ pipeline, stack, isLoading }: PipelineGraphProps) {
+function GraphCanvas({ pipeline, stack, isLoading, isDemo = false }: PipelineGraphProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const isMockData = pipeline ? !pipeline.structure : false;
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const steps = pipeline?.structure?.nodes ?? [];
+  const selectedStep = steps.find((step) => step.id === selectedId) ?? null;
+  const handleInspect = useCallback((id: string) => setSelectedId(id), []);
 
   useEffect(() => {
-    if (!pipeline) {
+    setSelectedId(null);
+    if (!pipeline?.structure) {
       setNodes([]);
       setEdges([]);
       return;
     }
-    const elements = buildElements(pipeline.structure ?? MOCK_STRUCTURE);
+    const elements = buildElements(pipeline.structure, handleInspect);
     setNodes(elements.nodes);
     setEdges(elements.edges);
-  }, [pipeline, setNodes, setEdges]);
+  }, [pipeline, handleInspect, setNodes, setEdges]);
+
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => ({ ...node, selected: node.id === selectedId })),
+    );
+  }, [selectedId, setNodes]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedId(null);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [selectedId]);
+
+  const notice = isDemo
+    ? "Демо-режим: пример пайплайна без обращения к серверу"
+    : pipeline && !pipeline.structure
+      ? "Сервер не прислал структуру пайплайна — граф недоступен"
+      : null;
 
   return (
-    <div className="relative h-full w-full">
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={{ padding: 0.25 }}
-        minZoom={0.2}
-        maxZoom={2.5}
-        nodesConnectable={false}
-        deleteKeyCode={null}
-      >
-        <Background
-          variant={BackgroundVariant.Dots}
-          color="#26336b"
-          gap={26}
-          size={1.4}
+    <div className="relative flex h-full w-full">
+      <div className="relative min-w-0 flex-1">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onNodeClick={(_, node) => handleInspect(node.id)}
+          onPaneClick={() => setSelectedId(null)}
+          nodeTypes={nodeTypes}
+          colorMode="dark"
+          fitView
+          fitViewOptions={{ padding: 0.25 }}
+          minZoom={0.2}
+          maxZoom={2.5}
+          nodesConnectable={false}
+          deleteKeyCode={null}
+        >
+          <Background variant={BackgroundVariant.Dots} color="#26336b" gap={26} size={1.4} />
+          <Controls position="top-right" showInteractive={false} />
+          {stack && (
+            <Panel position="top-left" className="m-3 max-w-[min(70%,560px)]">
+              <StackBadges stack={stack} />
+            </Panel>
+          )}
+          {notice && (
+            <Panel position="bottom-center" className="mb-3">
+              <div className="rounded-full border border-flare/25 bg-abyss/80 px-3 py-1 text-[11px] text-flare/80 backdrop-blur-md">
+                {notice}
+              </div>
+            </Panel>
+          )}
+          <FitViewOnChange pipeline={pipeline} />
+        </ReactFlow>
+        {!pipeline && !isLoading && <EmptyState />}
+        {isLoading && <LoadingOverlay />}
+      </div>
+      {selectedStep && pipeline && (
+        <NodeInspector
+          step={selectedStep}
+          steps={steps}
+          platform={pipeline.platform}
+          onSelect={handleInspect}
+          onClose={() => setSelectedId(null)}
         />
-        <Controls position="top-right" showInteractive={false} />
-        {stack && (
-          <Panel position="top-left" className="m-3 max-w-[min(70%,560px)]">
-            <StackBadges stack={stack} />
-          </Panel>
-        )}
-        {isMockData && (
-          <Panel position="bottom-center" className="mb-3">
-            <div className="rounded-full border border-flare/25 bg-abyss/80 px-3 py-1 text-[11px] text-flare/80 backdrop-blur-md">
-              Визуализация на основе моковых данных
-            </div>
-          </Panel>
-        )}
-        <FitViewOnChange pipeline={pipeline} />
-      </ReactFlow>
-      {!pipeline && !isLoading && <EmptyState />}
-      {isLoading && <LoadingOverlay />}
+      )}
     </div>
   );
 }
@@ -165,7 +190,7 @@ function FitViewOnChange({ pipeline }: { pipeline: Pipeline | null }) {
   const { fitView } = useReactFlow();
 
   useEffect(() => {
-    if (!pipeline) return;
+    if (!pipeline?.structure) return;
     const timer = window.setTimeout(() => {
       fitView({ padding: 0.25, duration: 500 });
     }, 80);
@@ -192,7 +217,7 @@ function EmptyState() {
         <div>
           <p className="text-sm font-semibold text-star">Холст пуст</p>
           <p className="mt-1 max-w-[240px] text-xs text-dim">
-            Сгенерируй пайплайн — граф сборки появится здесь
+            Сгенерируй пайплайн или открой демо — граф появится здесь
           </p>
         </div>
       </div>
