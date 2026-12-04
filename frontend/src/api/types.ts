@@ -19,6 +19,12 @@ export interface DetectedStack {
   hasTests: boolean;
   hasDockerfile: boolean;
   defaultBranch: string;
+  hasNpmLockfile?: boolean;
+  hasNpmTestScript?: boolean;
+}
+
+export interface PipelineStepDetails {
+  command: string;
 }
 
 export interface PipelineStep {
@@ -27,7 +33,7 @@ export interface PipelineStep {
   stage: string;
   actionType: string;
   needs: string[];
-  details: Record<string, unknown>;
+  details?: PipelineStepDetails;
 }
 
 export interface PipelineStructure {
