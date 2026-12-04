@@ -19,9 +19,11 @@ export interface PipelineNodeData {
 
 export function getStepAppearance(data: PipelineNodeData) {
   const key = (data.actionType || data.stepId || "").toLowerCase();
-  if (key === "checkout") return { accent: "#a78bfa", Icon: MyCustomCheckoutIcon };
+  if (key === "checkout")
+    return { accent: "#a78bfa", Icon: MyCustomCheckoutIcon };
   if (key === "setup") return { accent: "#a78bfa", Icon: MyCustomSetupIcon };
-  if (key === "install") return { accent: "#22d3ee", Icon: MyCustomInstallIcon };
+  if (key === "install")
+    return { accent: "#22d3ee", Icon: MyCustomInstallIcon };
   if (key === "build") return { accent: "#5b8cff", Icon: MyCustomBuildIcon };
   if (key === "test") return { accent: "#34d399", Icon: MyCustomTestIcon };
   if (key === "docker") return { accent: "#f472b6", Icon: MyCustomDockerIcon };
@@ -31,9 +33,12 @@ export function getStepAppearance(data: PipelineNodeData) {
   if (label.includes("checkout") || label.includes("clone")) {
     return { accent: "#a78bfa", Icon: MyCustomCheckoutIcon };
   }
-  if (label.includes("test")) return { accent: "#34d399", Icon: MyCustomTestIcon };
-  if (label.includes("build")) return { accent: "#5b8cff", Icon: MyCustomBuildIcon };
-  if (label.includes("deploy")) return { accent: "#fbbf24", Icon: MyCustomDeployIcon };
+  if (label.includes("test"))
+    return { accent: "#34d399", Icon: MyCustomTestIcon };
+  if (label.includes("build"))
+    return { accent: "#5b8cff", Icon: MyCustomBuildIcon };
+  if (label.includes("deploy"))
+    return { accent: "#fbbf24", Icon: MyCustomDeployIcon };
   return { accent: "#22d3ee", Icon: MyCustomIcon };
 }
 
@@ -71,8 +76,16 @@ export function CustomPipelineNode({
       <Handle
         type="target"
         position={Position.Left}
-        className="!h-3 !w-3 !border-2"
-        style={{ background: "#0a1024", borderColor: accent }}
+        className="!border-2"
+        style={{
+          width: 12,
+          height: 12,
+          left: 0,
+          top: "50%",
+          transform: "translate(-50%, -50%)",
+          background: "#0a1024",
+          borderColor: accent,
+        }}
       />
       <div className="flex items-center gap-3">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/5 ring-1 ring-white/10">
@@ -85,14 +98,25 @@ export function CustomPipelineNode({
           >
             Step
           </span>
-          <span className="truncate text-sm font-semibold text-star">{data.label}</span>
+          <span className="truncate text-sm font-semibold text-star">
+            {data.label}
+          </span>
         </div>
       </div>
       <Handle
         type="source"
         position={Position.Right}
-        className="!h-3 !w-3 !border-2"
-        style={{ background: "#0a1024", borderColor: accent }}
+        className="!border-2"
+        style={{
+          width: 12,
+          height: 12,
+          right: 0,
+          left: "auto",
+          top: "50%",
+          transform: "translate(50%, -50%)",
+          background: "#0a1024",
+          borderColor: accent,
+        }}
       />
     </div>
   );

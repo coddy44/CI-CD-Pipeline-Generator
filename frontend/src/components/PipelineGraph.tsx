@@ -21,7 +21,7 @@ import { StackBadges } from "./StackBadges";
 const nodeTypes = { custom: CustomPipelineNode };
 
 const NODE_WIDTH = 192;
-const NODE_HEIGHT = 68;
+const NODE_HEIGHT = 72;
 
 interface PipelineGraphProps {
   pipeline: Pipeline | null;
@@ -54,7 +54,10 @@ function getLayoutedElements(nodes: Node[], edges: Edge[], direction = "LR") {
   return { nodes: layoutedNodes, edges };
 }
 
-function buildElements(structure: PipelineStructure, onInspect: (id: string) => void) {
+function buildElements(
+  structure: PipelineStructure,
+  onInspect: (id: string) => void,
+) {
   const rawNodes: Node[] = structure.nodes.map((node) => ({
     id: node.id,
     type: "custom",
@@ -93,7 +96,12 @@ export function PipelineGraph(props: PipelineGraphProps) {
   );
 }
 
-function GraphCanvas({ pipeline, stack, isLoading, isDemo = false }: PipelineGraphProps) {
+function GraphCanvas({
+  pipeline,
+  stack,
+  isLoading,
+  isDemo = false,
+}: PipelineGraphProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -154,7 +162,12 @@ function GraphCanvas({ pipeline, stack, isLoading, isDemo = false }: PipelineGra
           nodesConnectable={false}
           deleteKeyCode={null}
         >
-          <Background variant={BackgroundVariant.Dots} color="#26336b" gap={26} size={1.4} />
+          <Background
+            variant={BackgroundVariant.Dots}
+            color="#26336b"
+            gap={26}
+            size={1.4}
+          />
           <Controls position="top-right" showInteractive={false} />
           {stack && (
             <Panel position="top-left" className="m-3 max-w-[min(70%,560px)]">
