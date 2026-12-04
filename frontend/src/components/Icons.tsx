@@ -107,6 +107,51 @@ export function MyCustomDeployIcon({ className }: { className?: string }) {
   )
 }
 
+export function MyCustomInstallIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M11 2.5h2v8h3.2L12 15.6 7.8 10.5H11v-8z" fill="#5b8cff" />
+      <path
+        d="M3 13.5h5l1.6 2.4h4.8l1.6-2.4h5v5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-5z"
+        fill="#22d3ee"
+      />
+      <path d="M3 13.5h5l1.6 2.4h4.8l1.6-2.4h5v2H3v-2z" fill="#0e7490" />
+    </svg>
+  );
+}
+
+export function MyCustomSetupIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect x="3" y="5" width="18" height="2.4" rx="1.2" fill="#3b4a8f" />
+      <rect x="3" y="10.8" width="18" height="2.4" rx="1.2" fill="#3b4a8f" />
+      <rect x="3" y="16.6" width="18" height="2.4" rx="1.2" fill="#3b4a8f" />
+      <circle cx="9" cy="6.2" r="3" fill="#a78bfa" />
+      <circle cx="15.5" cy="12" r="3" fill="#a78bfa" />
+      <circle cx="7.5" cy="17.8" r="3" fill="#a78bfa" />
+      <circle cx="9" cy="6.2" r="1.1" fill="#0a1024" />
+      <circle cx="15.5" cy="12" r="1.1" fill="#0a1024" />
+      <circle cx="7.5" cy="17.8" r="1.1" fill="#0a1024" />
+    </svg>
+  );
+}
+
+export function MyCustomDockerIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect x="5.4" y="9.2" width="3.2" height="3.2" fill="#5b8cff" />
+      <rect x="9.4" y="9.2" width="3.2" height="3.2" fill="#5b8cff" />
+      <rect x="13.4" y="9.2" width="3.2" height="3.2" fill="#5b8cff" />
+      <rect x="9.4" y="5.2" width="3.2" height="3.2" fill="#5b8cff" />
+      <path
+        d="M2.5 13.4h17.2c.4-1.5 1.5-2.3 2.8-2.1-.3 1.6-1.2 2.6-2.4 3.1-.4 3.6-3.4 6.1-7.6 6.1H9c-3.6 0-6.1-2.6-6.5-6.1v-1z"
+        fill="#22d3ee"
+      />
+      <circle cx="6.4" cy="16.4" r="1" fill="#0a1024" />
+    </svg>
+  );
+}
+
 export function MyCustomIcon({ className }: { className?: string }) {
   return (
     <svg className={className} width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
