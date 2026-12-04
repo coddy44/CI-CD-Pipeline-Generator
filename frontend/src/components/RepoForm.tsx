@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getSupported } from "../api/client";
+import { getPlatformLabel } from "../constants";
 
 interface RepoFormProps {
   onSubmit: (repoUrl: string, ciPlatform: string, branch?: string) => void;
@@ -17,12 +18,14 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
   const [isLoadingPlatforms, setIsLoadingPlatforms] = useState(true);
   const [errorPlatforms, setErrorPlatforms] = useState("");
 
-  useEffect(() => {
+  const loadPlatforms = useCallback(() => {
+    setIsLoadingPlatforms(true);
+    setErrorPlatforms("");
     getSupported()
       .then((data) => {
         setPlatforms(data.platforms);
         if (data.platforms.length > 0) {
-          setCiPlatform(data.platforms[0]);
+          setCiPlatform((current) => current || data.platforms[0]);
         }
       })
       .catch((err) => {
@@ -32,6 +35,10 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
         setIsLoadingPlatforms(false);
       });
   }, []);
+
+  useEffect(() => {
+    loadPlatforms();
+  }, [loadPlatforms]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,7 +53,7 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
           htmlFor="repo-url"
           className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-dim"
         >
-          Ссылка на GitHub-репозиторий <span className="text-nova">*</span>
+          Ссылка на публичный репозиторий <span className="text-nova">*</span>
         </label>
         <input
           id="repo-url"
@@ -57,6 +64,7 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
           onChange={(e) => setRepoUrl(e.target.value)}
           className={fieldClassName}
         />
+        <p className="mt-1 text-[11px] text-faint">GitHub или GitLab, только HTTPS</p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-1">
@@ -103,7 +111,7 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
             )}
             {platforms.map((p) => (
               <option key={p} value={p}>
-                {p}
+                {getPlatformLabel(p)}
               </option>
             ))}
           </select>
@@ -111,9 +119,16 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
       </div>
 
       {errorPlatforms && (
-        <p className="text-xs text-redshift">
-          Ошибка загрузки платформ: {errorPlatforms}
-        </p>
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-redshift/30 bg-redshift/10 px-3 py-2">
+          <p className="text-xs text-redshift">Ошибка загрузки платформ: {errorPlatforms}</p>
+          <button
+            type="button"
+            onClick={loadPlatforms}
+            className="shrink-0 rounded-md border border-redshift/40 px-2 py-1 text-xs font-medium text-redshift transition hover:bg-redshift/20"
+          >
+            Повторить
+          </button>
+        </div>
       )}
 
       <button
@@ -124,20 +139,8 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
         {isLoading ? (
           <span className="flex items-center justify-center gap-2">
             <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-              <circle
-                cx="12"
-                cy="12"
-                r="10"
-                stroke="currentColor"
-                strokeOpacity="0.25"
-                strokeWidth="3"
-              />
-              <path
-                d="M22 12a10 10 0 0 0-10-10"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-              />
+              <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
+              <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
             </svg>
             Генерация...
           </span>
