@@ -23,7 +23,7 @@ public class JGitRepositoryAnalyzer implements RepositoryAnalyzer {
         try (var clone = client.cloneRepository(repoUrl, branch)) {
             DetectedStack stack = detector.detect(clone.directory());
             requireSupportedBranch(clone.branch());
-            String defaultBranch = branch == null || branch.isBlank() ? clone.branch() : client.defaultBranch(repoUrl);
+            String defaultBranch = clone.defaultBranch();
             requireSupportedBranch(defaultBranch);
             return new ProjectStack(stack.language(), stack.languageVersion(), stack.buildTool(), stack.frameworks(),
                     stack.hasTests(), stack.hasDockerfile(), defaultBranch, stack.hasNpmLockfile(), stack.hasNpmTestScript());
