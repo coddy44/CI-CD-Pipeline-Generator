@@ -1,6 +1,7 @@
 package com.pipelinegen.api;
 
 import com.pipelinegen.api.dto.ErrorResponse;
+import com.pipelinegen.exception.GitHubAuthException;
 import com.pipelinegen.exception.RepositoryAccessException;
 import com.pipelinegen.exception.RepositoryBusyException;
 import com.pipelinegen.exception.RepositoryLimitException;
@@ -9,6 +10,7 @@ import com.pipelinegen.exception.UnsupportedStackException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -43,6 +45,11 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
     public ErrorResponse handleRepository(RepositoryAccessException e) {
         return ErrorResponse.of("REPOSITORY_NOT_ACCESSIBLE", e.getMessage());
+    }
+
+    @ExceptionHandler(GitHubAuthException.class)
+    public ResponseEntity<ErrorResponse> handleGitHubAuth(GitHubAuthException e) {
+        return ResponseEntity.status(e.status()).body(ErrorResponse.of(e.code(), e.getMessage()));
     }
 
     @ExceptionHandler(RepositoryLimitException.class)

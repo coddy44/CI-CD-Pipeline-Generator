@@ -20,7 +20,20 @@ public class JGitRepositoryAnalyzer implements RepositoryAnalyzer {
 
     @Override
     public ProjectStack analyze(String repoUrl, String branch) {
-        try (var clone = client.cloneRepository(repoUrl, branch)) {
+        return analyze(repoUrl, branch, null);
+    }
+
+    @Override
+    public ProjectStack analyzePrivate(String repoUrl, String branch, String installationToken) {
+        if (installationToken == null || installationToken.isBlank()) {
+            throw new RepositoryAccessException("Для приватного анализа нужен доступ GitHub App", null);
+        }
+        return analyze(repoUrl, branch, installationToken);
+    }
+
+    private ProjectStack analyze(String repoUrl, String branch, String token) {
+        try (var clone = token == null ? client.cloneRepository(repoUrl, branch)
+                : client.cloneRepository(repoUrl, branch, token)) {
             DetectedStack stack = detector.detect(clone.directory());
             requireSupportedBranch(clone.branch());
             String defaultBranch = clone.defaultBranch();

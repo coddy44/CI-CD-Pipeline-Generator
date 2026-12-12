@@ -3,6 +3,7 @@ package com.pipelinegen.service;
 import com.pipelinegen.analyzer.RepositoryAnalyzer;
 import com.pipelinegen.api.dto.GenerateRequest;
 import com.pipelinegen.api.dto.GenerateResponse;
+import com.pipelinegen.auth.GitHubApp;
 import com.pipelinegen.generator.TemplatePipelineGenerator;
 import com.pipelinegen.model.BuildTool;
 import com.pipelinegen.model.PipelineFile;
@@ -25,8 +26,14 @@ public class PipelineService {
     }
 
     public GenerateResponse generate(GenerateRequest request) {
-        ProjectStack stack = analyzer.analyze(request.repoUrl(), request.branch());
+        return generate(request, analyzer.analyze(request.repoUrl(), request.branch()));
+    }
 
+    public GenerateResponse generate(GenerateRequest request, GitHubApp.Checkout checkout) {
+        return generate(request, analyzer.analyzePrivate(checkout.repositoryUrl(), request.branch(), checkout.token()));
+    }
+
+    private GenerateResponse generate(GenerateRequest request, ProjectStack stack) {
         String branch = hasText(request.branch()) ? request.branch() : stack.defaultBranch();
         List<String> warnings = new ArrayList<>();
         if (!hasText(stack.languageVersion())) {

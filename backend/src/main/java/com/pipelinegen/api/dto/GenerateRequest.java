@@ -8,7 +8,6 @@ import jakarta.validation.constraints.Pattern;
 /**
  * Запрос на генерацию пайплайна.
  *
- * @param repoUrl    ссылка на публичный репозиторий, например https://github.com/user/project
  * @param branch     ветка (необязательно; по умолчанию — ветка по умолчанию репозитория)
  * @param ciPlatform для какой CI-системы генерировать
  */
@@ -21,6 +20,11 @@ public record GenerateRequest(
         String branch,
 
         @NotNull(message = "Не выбрана CI-система")
-        CiPlatform ciPlatform
+        CiPlatform ciPlatform,
+
+        Boolean privateRepository
 ) {
+    public GenerateRequest(String repoUrl, String branch, CiPlatform ciPlatform) {
+        this(repoUrl, branch, ciPlatform, false);
+    }
 }

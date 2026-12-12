@@ -26,6 +26,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.ByteBuffer;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
@@ -35,6 +36,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.Set;
 
@@ -46,6 +48,7 @@ public class StackDetector {
             ".git", "node_modules", ".venv", "venv", "target", "build", "dist", "vendor", "__pycache__");
     private static final int MAX_ENTRIES = 20_000;
     private static final int MAX_MANIFEST_BYTES = 1_048_576;
+    private static final Pattern MAVEN_PROPERTY = Pattern.compile("\\$\\{([^{}]+)}");
     private final JsonMapper jsonMapper = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .build();
@@ -100,15 +103,18 @@ public class StackDetector {
 
     private static DetectedStack detectMaven(Path directory, Set<String> files) throws IOException {
         Element pom = parsePom(readManifest(directory, "pom.xml"));
-        boolean hasTests = files.stream().anyMatch(path -> path.startsWith("src/test/java/") && path.endsWith(".java"));
-        if (!hasTests && files.stream().noneMatch(path -> path.startsWith("src/main/java/") && path.endsWith(".java"))) {
-            throw new UnsupportedStackException("Исходники Java не найдены в стандартных каталогах Maven");
-        }
         Element properties = child(pom, "properties");
+        Element build = child(pom, "build");
+        String sourcePrefix = mavenSourcePrefix(build, properties, "sourceDirectory", "src/main/java/");
+        String testPrefix = mavenSourcePrefix(build, properties, "testSourceDirectory", "src/test/java/");
+        boolean hasTests = hasJavaSources(files, testPrefix);
+        if (!hasTests && !hasJavaSources(files, sourcePrefix)) {
+            throw new UnsupportedStackException("Исходники Java не найдены в каталогах исходников Maven");
+        }
         Element parent = child(pom, "parent");
         boolean bootParent = "org.springframework.boot".equals(value(parent, "groupId"))
                 && "spring-boot-starter-parent".equals(value(parent, "artifactId"));
-        Element plugins = child(child(pom, "build"), "plugins");
+        Element plugins = child(build, "plugins");
         String version = null;
         if (plugins != null) {
             for (var node = plugins.getFirstChild(); node != null; node = node.getNextSibling()) {
@@ -128,6 +134,27 @@ public class StackDetector {
         List<String> frameworks = boot ? List.of("spring-boot")
                 : hasMavenGroup(child(pom, "dependencies"), "org.springframework") ? List.of("spring") : List.of();
         return new DetectedStack(Language.JAVA, BuildTool.MAVEN, version, frameworks, hasTests, files.contains("Dockerfile"));
+    }
+
+    private static String mavenSourcePrefix(Element build, Element properties, String field, String defaultPrefix) {
+        String configured = value(build, field);
+        if (configured == null || configured.isBlank()) return defaultPrefix;
+        String relative = configured.replace('\\', '/').replaceFirst("^\\$\\{(?:project\\.)?basedir}(?=/|$)", ".");
+        relative = MAVEN_PROPERTY.matcher(relative).replaceAll(match -> Matcher.quoteReplacement(
+                Objects.requireNonNullElse(value(properties, match.group(1)), match.group()))).replace('\\', '/');
+        try {
+            Path path = Path.of(relative).normalize();
+            if (path.getRoot() == null && !path.startsWith("..") && !relative.contains("${") && relative.indexOf(':') < 0) {
+                String prefix = path.toString().replace('\\', '/');
+                return prefix.isEmpty() ? "" : prefix + "/";
+            }
+        } catch (InvalidPathException ignored) {
+        }
+        throw new UnsupportedStackException("Maven build/" + field + " должен указывать на каталог внутри репозитория");
+    }
+
+    private static boolean hasJavaSources(Set<String> files, String directoryPrefix) {
+        return files.stream().anyMatch(path -> path.startsWith(directoryPrefix) && path.endsWith(".java"));
     }
 
     private static boolean hasMavenGroup(Element dependencies, String group) {

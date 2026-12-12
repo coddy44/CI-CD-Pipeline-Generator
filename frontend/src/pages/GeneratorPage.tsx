@@ -18,12 +18,13 @@ export function GeneratorPage() {
     repoUrl: string,
     ciPlatform: string,
     branch?: string,
+    privateRepository?: boolean,
   ) => {
     setIsLoading(true);
     setError(null);
     setResult(null);
     try {
-      const data = await generatePipeline({ repoUrl, ciPlatform, branch });
+      const data = await generatePipeline({ repoUrl, ciPlatform, branch, privateRepository });
       setResult(data);
     } catch (err) {
       if (err instanceof BackendError) {
@@ -75,7 +76,11 @@ export function GeneratorPage() {
             <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-faint">
               Параметры запуска
             </p>
-            <RepoForm onSubmit={handleGenerate} isLoading={isLoading} />
+            <RepoForm
+              onSubmit={handleGenerate}
+              isLoading={isLoading}
+              onLogout={() => { setResult(null); setError(null); }}
+            />
             {error && (
               <div className="anim-fade-up rounded-lg border border-redshift/30 bg-redshift/10 p-3 text-sm text-redshift">
                 <strong className="font-semibold">Ошибка:</strong> {error}
