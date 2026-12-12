@@ -7,11 +7,13 @@ import com.pipelinegen.exception.RepositoryTimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 final class CloneProcess {
@@ -22,7 +24,7 @@ final class CloneProcess {
     }
 
     static String run(RepositoryWorkspace workspace, String remote, String branch, long maximumBytes, int networkSeconds,
-                      long deadlineNanos) throws IOException {
+                      long deadlineNanos, String token) throws IOException {
         if (deadlineNanos - System.nanoTime() <= 0) throw timeout();
         Path directory = workspace.directory();
         var processBuilder = new ProcessBuilder(javaCommand(directory, remote, branch, maximumBytes, networkSeconds));
@@ -31,10 +33,19 @@ final class CloneProcess {
         processBuilder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
         processBuilder.environment().put("XDG_CONFIG_HOME", directory.resolve("config").toString());
         processBuilder.environment().put("XDG_CACHE_HOME", directory.resolve("cache").toString());
+        processBuilder.environment().keySet().removeIf(key -> key.toUpperCase(Locale.ROOT).startsWith("APP_GITHUB_"));
 
         Process process = processBuilder.start();
         workspace.attachWorker(process);
-        try (var input = process.getOutputStream()) {
+        try (var input = new DataOutputStream(process.getOutputStream())) {
+            try {
+                input.writeUTF(token == null ? "" : token);
+                input.flush();
+            } catch (IOException e) {
+                destroyProcessTree(process);
+                waitForTermination(process);
+                throw e;
+            }
             switch (await(process, deadlineNanos)) {
                 case 0 -> {
                     Path status = directory.resolve(CloneWorker.RESULT);

@@ -1,21 +1,42 @@
 import { useState, useEffect } from "react";
-import { getSupported } from "../api/client";
+import { getGitHubSession, getSupported, githubLoginUrl, githubLogout } from "../api/client";
+import type { GitHubSession } from "../api/client";
 
 interface RepoFormProps {
-  onSubmit: (repoUrl: string, ciPlatform: string, branch?: string) => void;
+  onSubmit: (repoUrl: string, ciPlatform: string, branch?: string, privateRepository?: boolean) => void;
+  onLogout: () => void;
   isLoading: boolean;
 }
 
 const fieldClassName =
   "w-full rounded-lg border border-line bg-abyss/70 px-3 py-2 text-sm text-star placeholder:text-faint transition focus:border-pulsar focus:outline-none focus:ring-2 focus:ring-pulsar/25";
 
-export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
+const githubLoginErrors: Record<string, string> = {
+  GITHUB_LOGIN_STATE: "Сессия входа истекла или потерялась. Открой локальный сайт через localhost и начни вход заново.",
+  GITHUB_LOGIN_CANCELLED: "GitHub не выдал код входа. Запусти вход в приложении и подтверди авторизацию на GitHub.",
+  GITHUB_CLIENT_CREDENTIALS: "GitHub отклонил Client ID или Client secret. Проверь, что оба значения взяты из одной GitHub App.",
+  GITHUB_REDIRECT_URI: "GitHub отклонил адрес возврата. Проверь Redirect URI в настройках GitHub App.",
+  GITHUB_OAUTH_CODE: "GitHub отклонил код входа. Начни вход заново в одной вкладке.",
+  GITHUB_NETWORK: "Backend не смог подключиться к GitHub. Проверь доступность GitHub на этом компьютере.",
+};
+
+export function RepoForm({ onSubmit, onLogout, isLoading }: RepoFormProps) {
   const [repoUrl, setRepoUrl] = useState("");
   const [branch, setBranch] = useState("");
   const [ciPlatform, setCiPlatform] = useState("");
   const [platforms, setPlatforms] = useState<string[]>([]);
   const [isLoadingPlatforms, setIsLoadingPlatforms] = useState(true);
   const [errorPlatforms, setErrorPlatforms] = useState("");
+  const [github, setGitHub] = useState<GitHubSession | null>(null);
+  const [privateRepository, setPrivateRepository] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [errorGitHub, setErrorGitHub] = useState(() => {
+    const code = new URLSearchParams(window.location.search).get("github");
+    if (!code) return "";
+    return Object.hasOwn(githubLoginErrors, code)
+      ? githubLoginErrors[code]
+      : "Не удалось войти через GitHub. Попробуйте ещё раз.";
+  });
 
   useEffect(() => {
     getSupported()
@@ -33,20 +54,60 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
       });
   }, []);
 
+  useEffect(() => {
+    getGitHubSession().then(setGitHub).catch(() => setGitHub(null));
+  }, []);
+
+  const logout = async () => {
+    setLoggingOut(true);
+    try {
+      await githubLogout();
+      setGitHub({ enabled: true, login: null });
+      setPrivateRepository(false);
+      setErrorGitHub("");
+      onLogout();
+    } catch {
+      setErrorGitHub("Не удалось выйти из GitHub");
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!repoUrl.trim() || !ciPlatform) return;
-    onSubmit(repoUrl.trim(), ciPlatform, branch.trim() || undefined);
+    onSubmit(repoUrl.trim(), ciPlatform, branch.trim() || undefined, privateRepository);
   };
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      {github?.enabled && (
+        <div className="flex flex-col gap-2 text-sm text-dim">
+          {github.login ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span>GitHub: {github.login}</span>
+                <button type="button" onClick={logout} disabled={isLoading || loggingOut}
+                  className="text-pulsar underline disabled:opacity-50">Выйти</button>
+              </div>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={privateRepository}
+                  onChange={(event) => setPrivateRepository(event.target.checked)} />
+                Приватный репозиторий GitHub
+              </label>
+            </>
+          ) : (
+            <a href={githubLoginUrl} className="text-pulsar underline">Войти через GitHub</a>
+          )}
+        </div>
+      )}
+      {errorGitHub && <p className="text-xs text-redshift" role="alert">{errorGitHub}</p>}
       <div>
         <label
           htmlFor="repo-url"
           className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-dim"
         >
-          Ссылка на GitHub-репозиторий <span className="text-nova">*</span>
+          Ссылка на репозиторий <span className="text-nova">*</span>
         </label>
         <input
           id="repo-url"
@@ -118,7 +179,7 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
 
       <button
         type="submit"
-        disabled={isLoading || isLoadingPlatforms || platforms.length === 0}
+        disabled={isLoading || isLoadingPlatforms || loggingOut || platforms.length === 0}
         className="mt-1 w-full rounded-lg bg-gradient-to-r from-pulsar to-quasar px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_24px_rgba(91,140,255,0.35)] transition hover:brightness-110 hover:shadow-[0_0_36px_rgba(139,92,246,0.5)] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
       >
         {isLoading ? (
