@@ -8,9 +8,10 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
-  useNodesState,
   useNodes,
+  useNodesState,
   useReactFlow,
+  useStore,
   useUpdateNodeInternals,
 } from "@xyflow/react";
 import type { Edge, Node } from "@xyflow/react";
@@ -23,13 +24,31 @@ import { StackBadges } from "./StackBadges";
 const nodeTypes = { custom: CustomPipelineNode };
 
 const NODE_WIDTH = 192;
-const NODE_HEIGHT = 72;
+const NODE_HEIGHT = 68;
+
+const STAGE_COLORS = [
+  "#5b8cff",
+  "#a78bfa",
+  "#22d3ee",
+  "#34d399",
+  "#fbbf24",
+  "#f472b6",
+];
 
 interface PipelineGraphProps {
   pipeline: Pipeline | null;
   stack: DetectedStack | null;
   isLoading: boolean;
   isDemo?: boolean;
+  selectedStepId: string | null;
+  onSelectStep: (id: string | null) => void;
+}
+
+interface LaneBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
 }
 
 function getLayoutedElements(nodes: Node[], edges: Edge[], direction = "LR") {
@@ -68,6 +87,7 @@ function buildElements(
       label: node.label,
       stepId: node.id,
       actionType: node.actionType || node.id,
+      stage: node.stage,
       onInspect,
     },
   }));
@@ -103,17 +123,20 @@ function GraphCanvas({
   stack,
   isLoading,
   isDemo = false,
+  selectedStepId,
+  onSelectStep,
 }: PipelineGraphProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const steps = pipeline?.structure?.nodes ?? [];
-  const selectedStep = steps.find((step) => step.id === selectedId) ?? null;
-  const handleInspect = useCallback((id: string) => setSelectedId(id), []);
+  const selectedStep = steps.find((step) => step.id === selectedStepId) ?? null;
+  const handleInspect = useCallback(
+    (id: string) => onSelectStep(id),
+    [onSelectStep],
+  );
 
   useEffect(() => {
-    setSelectedId(null);
     if (!pipeline?.structure) {
       setNodes([]);
       setEdges([]);
@@ -126,18 +149,21 @@ function GraphCanvas({
 
   useEffect(() => {
     setNodes((current) =>
-      current.map((node) => ({ ...node, selected: node.id === selectedId })),
+      current.map((node) => ({
+        ...node,
+        selected: node.id === selectedStepId,
+      })),
     );
-  }, [selectedId, setNodes]);
+  }, [selectedStepId, setNodes]);
 
   useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedStepId) return;
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelectedId(null);
+      if (event.key === "Escape") onSelectStep(null);
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [selectedId]);
+  }, [selectedStepId, onSelectStep]);
 
   const notice = isDemo
     ? "Демо-режим: пример пайплайна без обращения к серверу"
@@ -148,13 +174,15 @@ function GraphCanvas({
   return (
     <div className="relative flex h-full w-full">
       <div className="relative min-w-0 flex-1">
+        <StageLanes />
         <ReactFlow
+          className="relative z-10"
           nodes={nodes}
           edges={edges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
-          onNodeClick={(_, node) => handleInspect(node.id)}
-          onPaneClick={() => setSelectedId(null)}
+          onNodeClick={(_, node) => onSelectStep(node.id)}
+          onPaneClick={() => onSelectStep(null)}
           nodeTypes={nodeTypes}
           colorMode="dark"
           fitView
@@ -195,9 +223,68 @@ function GraphCanvas({
           steps={steps}
           platform={pipeline.platform}
           onSelect={handleInspect}
-          onClose={() => setSelectedId(null)}
+          onClose={() => onSelectStep(null)}
         />
       )}
+    </div>
+  );
+}
+
+function StageLanes() {
+  const nodes = useNodes();
+  const [offsetX, offsetY, zoom] = useStore((state) => state.transform);
+
+  const groups = new Map<string, LaneBox>();
+  nodes.forEach((node) => {
+    const stage = typeof node.data.stage === "string" ? node.data.stage : "";
+    if (!stage) return;
+    const width = node.measured?.width ?? NODE_WIDTH;
+    const height = node.measured?.height ?? NODE_HEIGHT;
+    const box = groups.get(stage) ?? {
+      minX: Infinity,
+      minY: Infinity,
+      maxX: -Infinity,
+      maxY: -Infinity,
+    };
+    box.minX = Math.min(box.minX, node.position.x);
+    box.minY = Math.min(box.minY, node.position.y);
+    box.maxX = Math.max(box.maxX, node.position.x + width);
+    box.maxY = Math.max(box.maxY, node.position.y + height);
+    groups.set(stage, box);
+  });
+
+  if (groups.size < 2 || zoom === 0) return null;
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+      {[...groups.entries()].map(([stage, box], index) => {
+        const color = STAGE_COLORS[index % STAGE_COLORS.length];
+        const left = (box.minX - 26) * zoom + offsetX;
+        const top = (box.minY - 36) * zoom + offsetY;
+        const width = (box.maxX - box.minX + 52) * zoom;
+        const height = (box.maxY - box.minY + 58) * zoom;
+        return (
+          <div
+            key={stage}
+            className="absolute rounded-2xl border"
+            style={{
+              left,
+              top,
+              width,
+              height,
+              borderColor: `${color}2e`,
+              backgroundColor: `${color}0a`,
+            }}
+          >
+            <span
+              className="absolute left-3 top-1.5 text-[10px] font-bold uppercase tracking-[0.18em]"
+              style={{ color: `${color}b3` }}
+            >
+              {stage}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }
