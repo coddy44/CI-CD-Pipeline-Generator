@@ -3,7 +3,6 @@ import type { Pipeline, PipelineStep } from "../api/types";
 
 export interface PipelineEdits {
   version: string | null;
-  branch: string | null;
   commands: Record<string, string>;
 }
 
@@ -12,14 +11,69 @@ export interface CommandRange {
   end: number;
 }
 
-export const EMPTY_EDITS: PipelineEdits = { version: null, branch: null, commands: {} };
+export const EMPTY_EDITS: PipelineEdits = { version: null, commands: {} };
+
+export const VERSION_OPTIONS: Record<string, string[]> = {
+  JAVA: ["11", "17", "21", "25"],
+  TYPESCRIPT: ["18", "20", "22", "24"],
+  JAVASCRIPT: ["18", "20", "22", "24"],
+  PYTHON: ["3.10", "3.11", "3.12", "3.13"],
+};
 
 export function countEdits(edits: PipelineEdits): number {
-  return (
-    (edits.version ? 1 : 0) +
-    (edits.branch ? 1 : 0) +
-    Object.keys(edits.commands).length
+  return (edits.version ? 1 : 0) + Object.keys(edits.commands).length;
+}
+
+export function getRuntimeVersionStepId(steps: PipelineStep[], platform: string): string | null {
+  if (platform === "GITHUB_ACTIONS") {
+    return steps.find((step) => step.id === "setup")?.id ?? null;
+  }
+  return steps[0]?.id ?? null;
+}
+
+export function getRuntimeVersionFromCommand(command: string): string | null {
+  const match = command.match(/(?:java-version|node-version|python-version):\s*'?([0-9][0-9.]*)'?/);
+  return match ? match[1] : null;
+}
+
+export function setRuntimeVersionInCommand(command: string, version: string): string {
+  return command.replace(
+    /((?:java-version|node-version|python-version):\s*'?)[0-9][0-9.]*('?)/g,
+    `$1${version}$2`,
   );
+}
+
+export function getActionVersion(command: string): string | null {
+  const match = command.match(/uses:\s*[\w./-]+@(v\d+)/);
+  return match ? match[1] : null;
+}
+
+export function setActionVersion(command: string, version: string): string {
+  return command.replace(/(uses:\s*[\w./-]+@)v\d+/g, `$1${version}`);
+}
+
+export function getPersistCredentials(command: string): boolean | null {
+  const match = command.match(/persist-credentials:\s*(true|false)/);
+  return match ? match[1] === "true" : null;
+}
+
+export function setPersistCredentials(command: string, value: boolean): string {
+  return command.replace(/persist-credentials:\s*(true|false)/g, `persist-credentials: ${value}`);
+}
+
+export function getDockerTag(command: string): string | null {
+  const match = command.match(/-t\s+"?([^"\s]+)"?/);
+  if (!match) return null;
+  const index = match[1].lastIndexOf(":");
+  return index === -1 ? "" : match[1].slice(index + 1);
+}
+
+export function setDockerTag(command: string, tag: string): string {
+  return command.replace(/(-t\s+"?)([^"\s]+)("?)/g, (_all, pre, full, post) => {
+    const index = full.lastIndexOf(":");
+    const name = index === -1 ? full : full.slice(0, index);
+    return `${pre}${name}:${tag}${post}`;
+  });
 }
 
 function lineVariants(line: string): string[] {
@@ -112,25 +166,11 @@ function patchVersion(content: string, baseVersion: string, nextVersion: string)
     .join("\n");
 }
 
-function patchBranch(content: string, baseBranch: string, nextBranch: string): string {
-  return content
-    .split("\n")
-    .map((line) =>
-      line
-        .split(`== "${baseBranch}"`)
-        .join(`== "${nextBranch}"`)
-        .split(`branch '${baseBranch}'`)
-        .join(`branch '${nextBranch}'`),
-    )
-    .join("\n");
-}
-
 export function applyEdits(
   pipeline: Pipeline,
   steps: PipelineStep[],
   edits: PipelineEdits,
   baseVersion: string,
-  baseBranch: string,
 ): string {
   let lines = pipeline.content.split("\n");
   const ranges = findCommandRanges(pipeline.content, steps);
@@ -144,9 +184,6 @@ export function applyEdits(
   let content = lines.join("\n");
   if (edits.version && edits.version !== baseVersion) {
     content = patchVersion(content, baseVersion, edits.version);
-  }
-  if (edits.branch && edits.branch !== baseBranch) {
-    content = patchBranch(content, baseBranch, edits.branch);
   }
   return content;
 }

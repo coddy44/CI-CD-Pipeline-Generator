@@ -5,14 +5,31 @@ import {
   getPlatformLabel,
   getStepGuide,
 } from "../constants";
+import {
+  VERSION_OPTIONS,
+  getActionVersion,
+  getDockerTag,
+  getPersistCredentials,
+  getRuntimeVersionFromCommand,
+  setActionVersion,
+  setDockerTag,
+  setPersistCredentials,
+  setRuntimeVersionInCommand,
+} from "../lib/pipelineEdits";
 import { getStepAppearance } from "./CustomPipelineNode";
 
 interface NodeInspectorProps {
   step: PipelineStep;
   steps: PipelineStep[];
   platform: string;
+  language: string;
+  baseVersion: string;
+  runtimeVersion: string;
+  isRuntimeOwner: boolean;
+  isModified: boolean;
   commandOverride: string | null;
   onCommandChange: (id: string, value: string | null) => void;
+  onRuntimeVersion: (value: string | null) => void;
   onSelect: (id: string) => void;
   onClose: () => void;
 }
@@ -20,12 +37,21 @@ interface NodeInspectorProps {
 const chipClassName =
   "rounded-md border border-line bg-abyss/80 px-2 py-0.5 font-mono text-[11px] text-dim";
 
+const fieldClassName =
+  "w-full rounded-lg border border-line bg-abyss/70 px-2.5 py-1.5 text-xs text-star transition focus:border-pulsar focus:outline-none focus:ring-2 focus:ring-pulsar/25";
+
 export function NodeInspector({
   step,
   steps,
   platform,
+  language,
+  baseVersion,
+  runtimeVersion,
+  isRuntimeOwner,
+  isModified,
   commandOverride,
   onCommandChange,
+  onRuntimeVersion,
   onSelect,
   onClose,
 }: NodeInspectorProps) {
@@ -40,10 +66,26 @@ export function NodeInspector({
   const guide = getStepGuide(step.id, step.actionType);
   const originalCommand = step.details?.command ?? "";
   const command = commandOverride ?? originalCommand;
-  const isActionRef = originalCommand.trimStart().startsWith("uses:");
   const index = steps.findIndex((item) => item.id === step.id) + 1;
   const dependents = steps.filter((item) => item.needs.includes(step.id));
   const needs = steps.filter((item) => step.needs.includes(item.id));
+
+  const actionVersion = getActionVersion(command);
+  const persistCredentials = getPersistCredentials(command);
+  const dockerTag = step.id === "docker" ? getDockerTag(command) : null;
+  const isGithub = platform === "GITHUB_ACTIONS";
+  const runtimeValue = isGithub
+    ? (getRuntimeVersionFromCommand(command) ?? baseVersion)
+    : runtimeVersion;
+  const versionOptions = [
+    ...new Set([
+      runtimeValue,
+      baseVersion,
+      ...(VERSION_OPTIONS[language] ?? []),
+    ]),
+  ];
+  const hasKnobs =
+    isRuntimeOwner || actionVersion !== null || dockerTag !== null;
 
   useEffect(
     () => () => {
@@ -53,6 +95,23 @@ export function NodeInspector({
   );
 
   useEffect(() => setIsCopied(false), [step.id]);
+
+  const applyCommand = (next: string) => {
+    onCommandChange(step.id, next === originalCommand ? null : next);
+  };
+
+  const handleRuntimeVersion = (value: string) => {
+    if (isGithub) {
+      applyCommand(setRuntimeVersionInCommand(command, value));
+      return;
+    }
+    onRuntimeVersion(value === baseVersion ? null : value);
+  };
+
+  const handleReset = () => {
+    onCommandChange(step.id, null);
+    if (isRuntimeOwner && !isGithub) onRuntimeVersion(null);
+  };
 
   const handleCopy = async () => {
     if (!command) return;
@@ -117,22 +176,101 @@ export function NodeInspector({
           <span className={chipClassName}>stage: {step.stage}</span>
           <span className={chipClassName}>{step.actionType || step.id}</span>
           <span className={chipClassName}>{getPlatformLabel(platform)}</span>
-          {commandOverride !== null && (
+          {isModified && (
             <span className="rounded-md border border-flare/40 bg-flare/10 px-2 py-0.5 text-[11px] font-medium text-flare">
               изменено
             </span>
           )}
         </div>
 
+        {hasKnobs && (
+          <div className="flex flex-col gap-3 rounded-lg border border-line/70 bg-raised/40 p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-faint">
+              Тонкая настройка шага
+            </p>
+            {isRuntimeOwner && (
+              <label className="block">
+                <span className="mb-1 block text-xs text-dim">
+                  {isGithub
+                    ? "Версия рантайма"
+                    : "Версия рантайма (образ агента)"}
+                </span>
+                <select
+                  value={runtimeValue}
+                  onChange={(event) => handleRuntimeVersion(event.target.value)}
+                  className={`${fieldClassName} appearance-none`}
+                >
+                  {versionOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                      {option === baseVersion ? " (исходная)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {actionVersion !== null && (
+              <label className="block">
+                <span className="mb-1 block text-xs text-dim">
+                  Версия готового действия
+                </span>
+                <select
+                  value={actionVersion}
+                  onChange={(event) =>
+                    applyCommand(setActionVersion(command, event.target.value))
+                  }
+                  className={`${fieldClassName} appearance-none`}
+                >
+                  {["v4", "v5", "v6", "v7"].map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {persistCredentials !== null && (
+              <label className="flex items-center justify-between gap-2 text-xs text-dim">
+                <span>persist-credentials</span>
+                <input
+                  type="checkbox"
+                  checked={persistCredentials}
+                  onChange={(event) =>
+                    applyCommand(
+                      setPersistCredentials(command, event.target.checked),
+                    )
+                  }
+                  className="h-4 w-4 accent-[#5b8cff]"
+                />
+              </label>
+            )}
+            {dockerTag !== null && (
+              <label className="block">
+                <span className="mb-1 block text-xs text-dim">
+                  Тег Docker-образа
+                </span>
+                <input
+                  type="text"
+                  value={dockerTag}
+                  onChange={(event) =>
+                    applyCommand(setDockerTag(command, event.target.value))
+                  }
+                  className={fieldClassName}
+                />
+              </label>
+            )}
+          </div>
+        )}
+
         <div>
           <div className="mb-1.5 flex items-center justify-between">
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-faint">
-              {isActionRef ? "Действие" : "Команда"}
+              Команда
             </p>
             <div className="flex gap-1.5">
-              {commandOverride !== null && (
+              {isModified && (
                 <button
-                  onClick={() => onCommandChange(step.id, null)}
+                  onClick={handleReset}
                   className="rounded-md border border-line bg-raised px-2 py-1 text-[11px] font-medium text-dim transition hover:border-redshift/50 hover:text-redshift"
                 >
                   Сбросить
@@ -152,29 +290,12 @@ export function NodeInspector({
               )}
             </div>
           </div>
-          {isActionRef ? (
-            <>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line/70 bg-abyss p-3 font-mono text-xs leading-relaxed text-star">
-                {originalCommand}
-              </pre>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
-                Это ссылка на готовое действие. Версию рантайма меняй в панели
-                «Тонкая настройка».
-              </p>
-            </>
-          ) : command ? (
+          {command ? (
             <textarea
               value={command}
               rows={Math.min(8, Math.max(3, command.split("\n").length + 1))}
               spellCheck={false}
-              onChange={(event) =>
-                onCommandChange(
-                  step.id,
-                  event.target.value === originalCommand
-                    ? null
-                    : event.target.value,
-                )
-              }
+              onChange={(event) => applyCommand(event.target.value)}
               className="w-full resize-y rounded-lg border border-line/70 bg-abyss p-3 font-mono text-xs leading-relaxed text-star transition focus:border-pulsar focus:outline-none focus:ring-2 focus:ring-pulsar/25"
             />
           ) : (

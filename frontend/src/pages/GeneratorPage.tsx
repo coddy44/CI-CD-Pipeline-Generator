@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { generatePipeline, BackendError } from "../api/client";
 import type { GenerateResponse } from "../api/types";
 import { getPlatformLabel } from "../constants";
-import { DEMO_RESPONSE } from "../demo/demoPipeline";
+import { getDemoResponse } from "../demo/demoPipeline";
 import {
   EMPTY_EDITS,
   applyEdits,
@@ -10,6 +10,7 @@ import {
   getCommandOverride,
   getEffectiveSteps,
   getModifiedStepIds,
+  getRuntimeVersionStepId,
   validateConfig,
 } from "../lib/pipelineEdits";
 import type { PipelineEdits } from "../lib/pipelineEdits";
@@ -18,7 +19,6 @@ import { WarningsList } from "../components/WarningsList";
 import { PipelineGraph } from "../components/PipelineGraph";
 import { PipelineCode } from "../components/PipelineCode";
 import { PipelineDiff } from "../components/PipelineDiff";
-import { ConfigControls } from "../components/ConfigControls";
 import { NodeInspector } from "../components/NodeInspector";
 import { CosmicBackground } from "../components/CosmicBackground";
 
@@ -29,28 +29,38 @@ export function GeneratorPage() {
   const [result, setResult] = useState<GenerateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isDemo, setIsDemo] = useState(false);
+  const [selectedPlatform, setSelectedPlatform] = useState("GITLAB_CI");
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [edits, setEdits] = useState<PipelineEdits>(EMPTY_EDITS);
-  const [baseBranch, setBaseBranch] = useState("main");
   const [view, setView] = useState<"file" | "diff">("file");
+  const [leftSplit, setLeftSplit] = useState(48);
+  const gridRef = useRef<HTMLDivElement | null>(null);
 
   const steps = useMemo(
     () => result?.pipeline.structure?.nodes ?? [],
     [result],
   );
+  const platform = result?.pipeline.platform ?? selectedPlatform;
   const baseVersion = result?.detectedStack.languageVersion ?? "";
+  const runtimeOwnerId = useMemo(
+    () => getRuntimeVersionStepId(steps, platform),
+    [steps, platform],
+  );
   const editedContent = useMemo(() => {
     if (!result) return "";
-    return applyEdits(result.pipeline, steps, edits, baseVersion, baseBranch);
-  }, [result, steps, edits, baseVersion, baseBranch]);
+    return applyEdits(result.pipeline, steps, edits, baseVersion);
+  }, [result, steps, edits, baseVersion]);
   const effectiveSteps = useMemo(
     () => getEffectiveSteps(steps, edits),
     [steps, edits],
   );
-  const modifiedStepIds = useMemo(
-    () => getModifiedStepIds(steps, edits),
-    [steps, edits],
-  );
+  const modifiedStepIds = useMemo(() => {
+    const ids = getModifiedStepIds(steps, edits);
+    if (edits.version && runtimeOwnerId && !ids.includes(runtimeOwnerId)) {
+      return [...ids, runtimeOwnerId];
+    }
+    return ids;
+  }, [steps, edits, runtimeOwnerId]);
   const validationError = useMemo(
     () =>
       result ? validateConfig(editedContent, result.pipeline.fileName) : null,
@@ -63,6 +73,15 @@ export function GeneratorPage() {
   const resetEdits = () => {
     setEdits(EMPTY_EDITS);
     setView("file");
+  };
+
+  const handlePlatformChange = (nextPlatform: string) => {
+    setSelectedPlatform(nextPlatform);
+    if (isDemo && result?.pipeline.platform !== nextPlatform) {
+      setResult(getDemoResponse(nextPlatform));
+      setSelectedStepId(null);
+      resetEdits();
+    }
   };
 
   const handleGenerate = async (
@@ -78,7 +97,6 @@ export function GeneratorPage() {
     resetEdits();
     try {
       const data = await generatePipeline({ repoUrl, ciPlatform, branch });
-      setBaseBranch(branch?.trim() || data.detectedStack.defaultBranch);
       setResult(data);
     } catch (err) {
       if (err instanceof BackendError) {
@@ -104,9 +122,8 @@ export function GeneratorPage() {
       setResult(null);
       return;
     }
-    setBaseBranch(DEMO_RESPONSE.detectedStack.defaultBranch);
     setIsDemo(true);
-    setResult(DEMO_RESPONSE);
+    setResult(getDemoResponse(selectedPlatform));
   };
 
   const handleCommandChange = (id: string, value: string | null) => {
@@ -118,12 +135,33 @@ export function GeneratorPage() {
     });
   };
 
+  const handleSplitDown = (event: React.PointerEvent) => {
+    event.preventDefault();
+    const grid = gridRef.current;
+    if (!grid) return;
+    const rect = grid.getBoundingClientRect();
+    const move = (moveEvent: PointerEvent) => {
+      const percent = ((moveEvent.clientY - rect.top) / rect.height) * 100;
+      setLeftSplit(Math.min(78, Math.max(22, percent)));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
   return (
     <div className="relative min-h-dvh">
       <CosmicBackground />
 
-      <div className="relative z-10 grid min-h-dvh grid-cols-1 lg:h-dvh lg:grid-cols-[400px_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)]">
-        <section className="border-b border-line/60 bg-panel/70 backdrop-blur-xl lg:col-start-1 lg:row-start-1 lg:max-h-[70dvh] lg:overflow-y-auto lg:border-b-0 lg:border-r">
+      <div
+        ref={gridRef}
+        style={{ "--left-split": `${leftSplit}%` } as React.CSSProperties}
+        className="relative z-10 grid min-h-dvh grid-cols-1 lg:h-dvh lg:grid-cols-[400px_minmax(0,1fr)] lg:grid-rows-[var(--left-split)_minmax(0,1fr)]"
+      >
+        <section className="border-b border-line/60 bg-panel/70 backdrop-blur-xl lg:col-start-1 lg:row-start-1 lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
           <header className="flex items-center gap-3 border-b border-line/50 px-5 py-4">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-pulsar/25 to-quasar/25 shadow-[0_0_18px_rgba(91,140,255,0.25)] ring-1 ring-pulsar/40">
               <svg
@@ -164,7 +202,11 @@ export function GeneratorPage() {
             <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-faint">
               Параметры запуска
             </p>
-            <RepoForm onSubmit={handleGenerate} isLoading={isLoading} />
+            <RepoForm
+              onSubmit={handleGenerate}
+              isLoading={isLoading}
+              onPlatformChange={handlePlatformChange}
+            />
             <button
               type="button"
               onClick={handleToggleDemo}
@@ -172,22 +214,6 @@ export function GeneratorPage() {
             >
               {isDemo ? "Закрыть демо-пайплайн" : "Демо-пайплайн без сервера"}
             </button>
-            {result && !isLoading && (
-              <ConfigControls
-                language={result.detectedStack.language}
-                platform={result.pipeline.platform}
-                baseVersion={baseVersion}
-                baseBranch={baseBranch}
-                edits={edits}
-                onVersion={(version) =>
-                  setEdits((current) => ({ ...current, version }))
-                }
-                onBranch={(branch) =>
-                  setEdits((current) => ({ ...current, branch }))
-                }
-                onResetAll={resetEdits}
-              />
-            )}
             {error && (
               <div className="anim-fade-up rounded-lg border border-redshift/30 bg-redshift/10 p-3 text-sm text-redshift">
                 <strong className="font-semibold">Ошибка:</strong> {error}
@@ -216,16 +242,33 @@ export function GeneratorPage() {
             <NodeInspector
               step={selectedStep}
               steps={steps}
-              platform={result.pipeline.platform}
+              platform={platform}
+              language={result.detectedStack.language}
+              baseVersion={baseVersion}
+              runtimeVersion={edits.version ?? baseVersion}
+              isRuntimeOwner={selectedStep.id === runtimeOwnerId}
+              isModified={modifiedStepIds.includes(selectedStep.id)}
               commandOverride={getCommandOverride(selectedStep, edits)}
               onCommandChange={handleCommandChange}
+              onRuntimeVersion={(version) =>
+                setEdits((current) => ({ ...current, version }))
+              }
               onSelect={setSelectedStepId}
               onClose={() => setSelectedStepId(null)}
             />
           )}
         </main>
 
-        <section className="border-t border-line/60 bg-panel/70 backdrop-blur-xl lg:col-start-1 lg:row-start-2 lg:min-h-0 lg:overflow-y-auto lg:border-r">
+        <section className="border-t border-line/60 bg-panel/70 backdrop-blur-xl lg:col-start-1 lg:row-start-2 lg:flex lg:min-h-0 lg:flex-col lg:overflow-y-auto lg:border-r">
+          <div
+            onPointerDown={handleSplitDown}
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Изменить высоту панелей левой колонки"
+            className="group hidden h-2 shrink-0 cursor-row-resize touch-none items-center justify-center lg:flex"
+          >
+            <span className="h-0.5 w-10 rounded-full bg-line transition group-hover:bg-pulsar" />
+          </div>
           <div className="p-5 pt-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-[11px] font-semibold uppercase tracking-[0.22em] text-faint">
@@ -233,32 +276,40 @@ export function GeneratorPage() {
               </h2>
               <div className="flex items-center gap-2">
                 {totalEdits > 0 && (
-                  <div className="flex overflow-hidden rounded-md border border-line">
+                  <>
+                    <div className="flex overflow-hidden rounded-md border border-line">
+                      <button
+                        onClick={() => setView("file")}
+                        className={`px-2 py-1 text-[11px] font-medium transition ${
+                          shownView === "file"
+                            ? "bg-pulsar/20 text-pulsar"
+                            : "text-dim hover:text-star"
+                        }`}
+                      >
+                        Файл
+                      </button>
+                      <button
+                        onClick={() => setView("diff")}
+                        className={`px-2 py-1 text-[11px] font-medium transition ${
+                          shownView === "diff"
+                            ? "bg-flare/20 text-flare"
+                            : "text-dim hover:text-star"
+                        }`}
+                      >
+                        Diff · {totalEdits}
+                      </button>
+                    </div>
                     <button
-                      onClick={() => setView("file")}
-                      className={`px-2 py-1 text-[11px] font-medium transition ${
-                        shownView === "file"
-                          ? "bg-pulsar/20 text-pulsar"
-                          : "text-dim hover:text-star"
-                      }`}
+                      onClick={resetEdits}
+                      className="rounded-md border border-line bg-raised px-2 py-1 text-[11px] font-medium text-dim transition hover:border-redshift/50 hover:text-redshift"
                     >
-                      Файл
+                      Сбросить правки
                     </button>
-                    <button
-                      onClick={() => setView("diff")}
-                      className={`px-2 py-1 text-[11px] font-medium transition ${
-                        shownView === "diff"
-                          ? "bg-flare/20 text-flare"
-                          : "text-dim hover:text-star"
-                      }`}
-                    >
-                      Diff · {totalEdits}
-                    </button>
-                  </div>
+                  </>
                 )}
                 {result && (
                   <span className="rounded-full border border-comet/30 bg-comet/10 px-2 py-0.5 text-[10px] font-medium text-comet">
-                    {getPlatformLabel(result.pipeline.platform)}
+                    {getPlatformLabel(platform)}
                   </span>
                 )}
               </div>

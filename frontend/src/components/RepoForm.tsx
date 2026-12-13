@@ -5,12 +5,17 @@ import { getPlatformLabel } from "../constants";
 interface RepoFormProps {
   onSubmit: (repoUrl: string, ciPlatform: string, branch?: string) => void;
   isLoading: boolean;
+  onPlatformChange?: (platform: string) => void;
 }
 
 const fieldClassName =
   "w-full rounded-lg border border-line bg-abyss/70 px-3 py-2 text-sm text-star placeholder:text-faint transition focus:border-pulsar focus:outline-none focus:ring-2 focus:ring-pulsar/25";
 
-export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
+export function RepoForm({
+  onSubmit,
+  isLoading,
+  onPlatformChange,
+}: RepoFormProps) {
   const [repoUrl, setRepoUrl] = useState("");
   const [branch, setBranch] = useState("");
   const [ciPlatform, setCiPlatform] = useState("");
@@ -40,6 +45,10 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
     loadPlatforms();
   }, [loadPlatforms]);
 
+  useEffect(() => {
+    if (ciPlatform) onPlatformChange?.(ciPlatform);
+  }, [ciPlatform, onPlatformChange]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!repoUrl.trim() || !ciPlatform) return;
@@ -64,7 +73,9 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
           onChange={(e) => setRepoUrl(e.target.value)}
           className={fieldClassName}
         />
-        <p className="mt-1 text-[11px] text-faint">GitHub или GitLab, только HTTPS</p>
+        <p className="mt-1 text-[11px] text-faint">
+          GitHub или GitLab, только HTTPS
+        </p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-1">
@@ -120,7 +131,9 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
 
       {errorPlatforms && (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-redshift/30 bg-redshift/10 px-3 py-2">
-          <p className="text-xs text-redshift">Ошибка загрузки платформ: {errorPlatforms}</p>
+          <p className="text-xs text-redshift">
+            Ошибка загрузки платформ: {errorPlatforms}
+          </p>
           <button
             type="button"
             onClick={loadPlatforms}
@@ -138,9 +151,25 @@ export function RepoForm({ onSubmit, isLoading }: RepoFormProps) {
       >
         {isLoading ? (
           <span className="flex items-center justify-center gap-2">
-            <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
-              <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+            <svg
+              className="h-4 w-4 animate-spin"
+              viewBox="0 0 24 24"
+              fill="none"
+            >
+              <circle
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeOpacity="0.25"
+                strokeWidth="3"
+              />
+              <path
+                d="M22 12a10 10 0 0 0-10-10"
+                stroke="currentColor"
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
             </svg>
             Генерация...
           </span>
