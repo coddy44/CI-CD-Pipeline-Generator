@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -18,7 +18,6 @@ import type { Edge, Node } from "@xyflow/react";
 import dagre from "@dagrejs/dagre";
 import type { DetectedStack, Pipeline, PipelineStructure } from "../api/types";
 import { CustomPipelineNode } from "./CustomPipelineNode";
-import { NodeInspector } from "./NodeInspector";
 import { StackBadges } from "./StackBadges";
 
 const nodeTypes = { custom: CustomPipelineNode };
@@ -41,6 +40,7 @@ interface PipelineGraphProps {
   isLoading: boolean;
   isDemo?: boolean;
   selectedStepId: string | null;
+  modifiedStepIds: string[];
   onSelectStep: (id: string | null) => void;
 }
 
@@ -125,13 +125,11 @@ function GraphCanvas({
   isLoading,
   isDemo = false,
   selectedStepId,
+  modifiedStepIds,
   onSelectStep,
 }: PipelineGraphProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-
-  const steps = pipeline?.structure?.nodes ?? [];
-  const selectedStep = steps.find((step) => step.id === selectedStepId) ?? null;
   const handleInspect = useCallback(
     (id: string) => onSelectStep(id),
     [onSelectStep],
@@ -173,61 +171,76 @@ function GraphCanvas({
       : null;
 
   return (
-    <div className="relative flex h-full w-full">
-      <div className="relative min-w-0 flex-1">
-        <ReactFlow
-          className="relative z-10"
-          nodes={nodes}
-          edges={edges}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onNodeClick={(_, node) => onSelectStep(node.id)}
-          onPaneClick={() => onSelectStep(null)}
-          nodeTypes={nodeTypes}
-          colorMode="dark"
-          fitView
-          fitViewOptions={{ padding: 0.25 }}
-          minZoom={0.2}
-          maxZoom={2.5}
-          nodesConnectable={false}
-          deleteKeyCode={null}
-        >
-          <Background
-            variant={BackgroundVariant.Dots}
-            color="#26336b"
-            gap={26}
-            size={1.4}
-          />
-          <Controls position="top-right" showInteractive={false} />
-          <StageLanes />
-          {stack && (
-            <Panel position="top-left" className="m-3 max-w-[min(70%,560px)]">
-              <StackBadges stack={stack} />
-            </Panel>
-          )}
-          {notice && (
-            <Panel position="bottom-center" className="mb-3">
-              <div className="rounded-full border border-flare/25 bg-abyss/80 px-3 py-1 text-[11px] text-flare/80 backdrop-blur-md">
-                {notice}
-              </div>
-            </Panel>
-          )}
-          <FitViewOnChange pipeline={pipeline} />
-          <RefreshHandleBounds />
-        </ReactFlow>
-        {!pipeline && !isLoading && <EmptyState />}
-        {isLoading && <LoadingOverlay />}
-      </div>
-      {selectedStep && pipeline && (
-        <NodeInspector
-          step={selectedStep}
-          steps={steps}
-          platform={pipeline.platform}
-          onSelect={handleInspect}
-          onClose={() => onSelectStep(null)}
+    <div className="relative h-full w-full">
+      <ReactFlow
+        className="relative z-10"
+        nodes={nodes}
+        edges={edges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onNodeClick={(_, node) => onSelectStep(node.id)}
+        onPaneClick={() => onSelectStep(null)}
+        nodeTypes={nodeTypes}
+        colorMode="dark"
+        fitView
+        fitViewOptions={{ padding: 0.25 }}
+        minZoom={0.2}
+        maxZoom={2.5}
+        nodesConnectable={false}
+        deleteKeyCode={null}
+      >
+        <Background
+          variant={BackgroundVariant.Dots}
+          color="#26336b"
+          gap={26}
+          size={1.4}
         />
-      )}
+        <Controls position="top-right" showInteractive={false} />
+        <StageLanes />
+        <ModifiedMarkers ids={modifiedStepIds} />
+        {stack && (
+          <Panel position="top-left" className="m-3 max-w-[min(70%,560px)]">
+            <StackBadges stack={stack} />
+          </Panel>
+        )}
+        {notice && (
+          <Panel position="bottom-center" className="mb-3">
+            <div className="rounded-full border border-flare/25 bg-abyss/80 px-3 py-1 text-[11px] text-flare/80 backdrop-blur-md">
+              {notice}
+            </div>
+          </Panel>
+        )}
+        <FitViewOnChange pipeline={pipeline} />
+        <RefreshHandleBounds />
+      </ReactFlow>
+      {!pipeline && !isLoading && <EmptyState />}
+      {isLoading && <LoadingOverlay />}
     </div>
+  );
+}
+
+function ModifiedMarkers({ ids }: { ids: string[] }) {
+  const nodes = useNodes();
+  if (ids.length === 0) return null;
+  return (
+    <ViewportPortal>
+      {nodes
+        .filter((node) => ids.includes(node.id))
+        .map((node) => (
+          <div
+            key={node.id}
+            className="pointer-events-none absolute"
+            style={{
+              left: node.position.x + (node.measured?.width ?? NODE_WIDTH) - 9,
+              top: node.position.y - 9,
+              zIndex: 20,
+            }}
+          >
+            <span className="absolute inset-0 animate-ping rounded-full bg-flare/50" />
+            <span className="relative block h-3.5 w-3.5 rounded-full border-2 border-void bg-flare shadow-[0_0_10px_#fbbf24]" />
+          </div>
+        ))}
+    </ViewportPortal>
   );
 }
 
