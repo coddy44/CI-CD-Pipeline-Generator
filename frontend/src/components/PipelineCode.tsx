@@ -1,7 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
-import type { Pipeline } from "../api/types";
+import type { Pipeline, PipelineStep } from "../api/types";
+
+interface PipelineCodeProps {
+  pipeline: Pipeline;
+  steps?: PipelineStep[];
+  selectedStepId?: string | null;
+  onSelectStep?: (id: string | null) => void;
+}
+
+interface LineMapping {
+  highlighted: Set<number>;
+  ownerByLine: Map<number, string>;
+}
 
 const buttonClassName =
   "rounded-md border border-line bg-raised px-3 py-1.5 text-xs font-medium text-dim transition hover:border-pulsar/50 hover:text-star";
@@ -12,9 +24,48 @@ function getLanguage(fileName: string) {
   return "text";
 }
 
-export function PipelineCode({ pipeline }: { pipeline: Pipeline }) {
+function buildLineMapping(
+  content: string,
+  step: PipelineStep | null,
+): LineMapping {
+  const empty: LineMapping = { highlighted: new Set(), ownerByLine: new Map() };
+  const command = step?.details?.command ?? "";
+  const commandLines = new Set(
+    command
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
+  if (!step || commandLines.size === 0) return empty;
+
+  const mapping: LineMapping = {
+    highlighted: new Set(),
+    ownerByLine: new Map(),
+  };
+  content.split("\n").forEach((line, index) => {
+    if (commandLines.has(line.trim())) {
+      mapping.highlighted.add(index + 1);
+      mapping.ownerByLine.set(index + 1, step.id);
+    }
+  });
+  return mapping;
+}
+
+export function PipelineCode({
+  pipeline,
+  steps = [],
+  selectedStepId = null,
+  onSelectStep,
+}: PipelineCodeProps) {
   const [isCopied, setIsCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const selectedStep = steps.find((step) => step.id === selectedStepId) ?? null;
+  const mapping = useMemo(
+    () => buildLineMapping(pipeline.content, selectedStep),
+    [pipeline.content, selectedStep],
+  );
 
   useEffect(
     () => () => {
@@ -22,6 +73,14 @@ export function PipelineCode({ pipeline }: { pipeline: Pipeline }) {
     },
     [],
   );
+
+  useEffect(() => {
+    if (mapping.highlighted.size === 0) return;
+    const firstLine = Math.min(...mapping.highlighted);
+    const code = scrollRef.current?.querySelector("code");
+    const line = code?.children[firstLine - 1];
+    line?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [mapping]);
 
   const handleCopy = async () => {
     try {
@@ -49,6 +108,13 @@ export function PipelineCode({ pipeline }: { pipeline: Pipeline }) {
     URL.revokeObjectURL(url);
   };
 
+  const handleLineClick = (lineNumber: number) => {
+    if (!onSelectStep) return;
+    const owner = mapping.ownerByLine.get(lineNumber);
+    if (!owner) return;
+    onSelectStep(owner === selectedStepId ? null : owner);
+  };
+
   return (
     <div className="anim-fade-up flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -67,7 +133,16 @@ export function PipelineCode({ pipeline }: { pipeline: Pipeline }) {
           </button>
         </div>
       </div>
-      <div className="max-h-[420px] overflow-auto rounded-lg border border-line/70 lg:max-h-none">
+      {selectedStep && mapping.highlighted.size > 0 && (
+        <p className="text-[11px] text-faint">
+          Подсвечены строки шага «{selectedStep.label}». Клик по строке снимет
+          выбор.
+        </p>
+      )}
+      <div
+        ref={scrollRef}
+        className="max-h-[420px] overflow-auto rounded-lg border border-line/70 lg:max-h-none"
+      >
         <SyntaxHighlighter
           language={getLanguage(pipeline.fileName)}
           style={vscDarkPlus}
@@ -81,6 +156,22 @@ export function PipelineCode({ pipeline }: { pipeline: Pipeline }) {
             fontFamily: "'JetBrains Mono', ui-monospace, monospace",
           }}
           lineNumberStyle={{ color: "#3d4a80", minWidth: "2.2em" }}
+          lineProps={(lineNumber: number) => {
+            const isHighlighted = mapping.highlighted.has(lineNumber);
+            return {
+              onClick: isHighlighted
+                ? () => handleLineClick(lineNumber)
+                : undefined,
+              style: isHighlighted
+                ? {
+                    background: "rgba(91, 140, 255, 0.14)",
+                    boxShadow: "inset 2px 0 0 #5b8cff",
+                    borderRadius: 2,
+                    cursor: onSelectStep ? "pointer" : undefined,
+                  }
+                : undefined,
+            };
+          }}
         >
           {pipeline.content}
         </SyntaxHighlighter>
