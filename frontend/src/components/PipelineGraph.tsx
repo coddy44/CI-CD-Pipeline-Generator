@@ -9,7 +9,9 @@ import {
   ReactFlowProvider,
   useEdgesState,
   useNodesState,
+  useNodes,
   useReactFlow,
+  useUpdateNodeInternals,
 } from "@xyflow/react";
 import type { Edge, Node } from "@xyflow/react";
 import dagre from "@dagrejs/dagre";
@@ -182,6 +184,7 @@ function GraphCanvas({
             </Panel>
           )}
           <FitViewOnChange pipeline={pipeline} />
+          <RefreshHandleBounds />
         </ReactFlow>
         {!pipeline && !isLoading && <EmptyState />}
         {isLoading && <LoadingOverlay />}
@@ -197,6 +200,31 @@ function GraphCanvas({
       )}
     </div>
   );
+}
+
+function RefreshHandleBounds() {
+  const updateNodeInternals = useUpdateNodeInternals();
+  const nodes = useNodes();
+  const ids = nodes.map((node) => node.id).join(",");
+
+  useEffect(() => {
+    if (!ids) return;
+    const list = ids.split(",");
+    const frame = window.requestAnimationFrame(() => updateNodeInternals(list));
+    return () => window.cancelAnimationFrame(frame);
+  }, [ids, updateNodeInternals]);
+
+  useEffect(() => {
+    let active = true;
+    document.fonts.ready.then(() => {
+      if (active && ids) updateNodeInternals(ids.split(","));
+    });
+    return () => {
+      active = false;
+    };
+  }, [ids, updateNodeInternals]);
+
+  return null;
 }
 
 function FitViewOnChange({ pipeline }: { pipeline: Pipeline | null }) {

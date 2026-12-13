@@ -65,7 +65,7 @@ export function CustomPipelineNode({
       aria-pressed={selected}
       title={data.label}
       onKeyDown={handleKeyDown}
-      className="anim-fade-up relative w-48 cursor-pointer rounded-xl border bg-raised/95 p-3 backdrop-blur-sm transition hover:brightness-110"
+      className="anim-node-in relative w-48 cursor-pointer rounded-xl border bg-raised/95 p-3 backdrop-blur-sm transition hover:brightness-110"
       style={{
         borderColor: selected ? accent : `${accent}59`,
         boxShadow: selected
