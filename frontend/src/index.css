@@ -174,7 +174,6 @@ select option {
   animation: drift 38s ease-in-out infinite alternate-reverse;
 }
 
-/* Анимации */
 .anim-fade-up {
   animation: fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -187,6 +186,14 @@ select option {
 
 .react-flow {
   --xy-background-color: transparent;
+}
+
+.code-line-ownable {
+  cursor: pointer;
+}
+
+.code-line-ownable:hover {
+  background: rgba(91, 140, 255, 0.08);
 }
 
 .react-flow__node {
