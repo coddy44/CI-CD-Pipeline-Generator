@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { PipelineStep } from "../api/types";
-import { getPlatformDocsUrl, getPlatformLabel, getStepGuide } from "../constants";
+import {
+  getPlatformDocsUrl,
+  getPlatformLabel,
+  getStepGuide,
+} from "../constants";
 import { getStepAppearance } from "./CustomPipelineNode";
 
 interface NodeInspectorProps {
   step: PipelineStep;
   steps: PipelineStep[];
   platform: string;
+  commandOverride: string | null;
+  onCommandChange: (id: string, value: string | null) => void;
   onSelect: (id: string) => void;
   onClose: () => void;
 }
@@ -14,7 +20,15 @@ interface NodeInspectorProps {
 const chipClassName =
   "rounded-md border border-line bg-abyss/80 px-2 py-0.5 font-mono text-[11px] text-dim";
 
-export function NodeInspector({ step, steps, platform, onSelect, onClose }: NodeInspectorProps) {
+export function NodeInspector({
+  step,
+  steps,
+  platform,
+  commandOverride,
+  onCommandChange,
+  onSelect,
+  onClose,
+}: NodeInspectorProps) {
   const [isCopied, setIsCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
   const { accent, Icon } = getStepAppearance({
@@ -24,7 +38,9 @@ export function NodeInspector({ step, steps, platform, onSelect, onClose }: Node
     onInspect: onSelect,
   });
   const guide = getStepGuide(step.id, step.actionType);
-  const command = step.details?.command ?? "";
+  const originalCommand = step.details?.command ?? "";
+  const command = commandOverride ?? originalCommand;
+  const isActionRef = originalCommand.trimStart().startsWith("uses:");
   const index = steps.findIndex((item) => item.id === step.id) + 1;
   const dependents = steps.filter((item) => item.needs.includes(step.id));
   const needs = steps.filter((item) => step.needs.includes(item.id));
@@ -69,17 +85,29 @@ export function NodeInspector({ step, steps, platform, onSelect, onClose }: Node
             <Icon className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-bold uppercase tracking-wider" style={{ color: accent }}>
+            <p
+              className="text-[10px] font-bold uppercase tracking-wider"
+              style={{ color: accent }}
+            >
               Шаг {index} из {steps.length}
             </p>
-            <h3 className="text-sm font-semibold leading-snug text-star">{step.label}</h3>
+            <h3 className="text-sm font-semibold leading-snug text-star">
+              {step.label}
+            </h3>
           </div>
           <button
             onClick={onClose}
             aria-label="Закрыть инспектор"
             className="rounded-md border border-line bg-raised p-1.5 text-dim transition hover:border-pulsar/50 hover:text-star"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-3.5 w-3.5">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              className="h-3.5 w-3.5"
+            >
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
@@ -89,28 +117,66 @@ export function NodeInspector({ step, steps, platform, onSelect, onClose }: Node
           <span className={chipClassName}>stage: {step.stage}</span>
           <span className={chipClassName}>{step.actionType || step.id}</span>
           <span className={chipClassName}>{getPlatformLabel(platform)}</span>
+          {commandOverride !== null && (
+            <span className="rounded-md border border-flare/40 bg-flare/10 px-2 py-0.5 text-[11px] font-medium text-flare">
+              изменено
+            </span>
+          )}
         </div>
 
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-faint">Команда</p>
-            {command && (
-              <button
-                onClick={handleCopy}
-                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-                  isCopied
-                    ? "border-aurora/50 text-aurora"
-                    : "border-line bg-raised text-dim hover:border-pulsar/50 hover:text-star"
-                }`}
-              >
-                {isCopied ? "Скопировано ✓" : "Копировать"}
-              </button>
-            )}
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-faint">
+              {isActionRef ? "Действие" : "Команда"}
+            </p>
+            <div className="flex gap-1.5">
+              {commandOverride !== null && (
+                <button
+                  onClick={() => onCommandChange(step.id, null)}
+                  className="rounded-md border border-line bg-raised px-2 py-1 text-[11px] font-medium text-dim transition hover:border-redshift/50 hover:text-redshift"
+                >
+                  Сбросить
+                </button>
+              )}
+              {command && (
+                <button
+                  onClick={handleCopy}
+                  className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                    isCopied
+                      ? "border-aurora/50 text-aurora"
+                      : "border-line bg-raised text-dim hover:border-pulsar/50 hover:text-star"
+                  }`}
+                >
+                  {isCopied ? "Скопировано ✓" : "Копировать"}
+                </button>
+              )}
+            </div>
           </div>
-          {command ? (
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line/70 bg-abyss p-3 font-mono text-xs leading-relaxed text-star">
-              {command}
-            </pre>
+          {isActionRef ? (
+            <>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line/70 bg-abyss p-3 font-mono text-xs leading-relaxed text-star">
+                {originalCommand}
+              </pre>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
+                Это ссылка на готовое действие. Версию рантайма меняй в панели
+                «Тонкая настройка».
+              </p>
+            </>
+          ) : command ? (
+            <textarea
+              value={command}
+              rows={Math.min(8, Math.max(3, command.split("\n").length + 1))}
+              spellCheck={false}
+              onChange={(event) =>
+                onCommandChange(
+                  step.id,
+                  event.target.value === originalCommand
+                    ? null
+                    : event.target.value,
+                )
+              }
+              className="w-full resize-y rounded-lg border border-line/70 bg-abyss p-3 font-mono text-xs leading-relaxed text-star transition focus:border-pulsar focus:outline-none focus:ring-2 focus:ring-pulsar/25"
+            />
           ) : (
             <p className="rounded-lg border border-dashed border-line/70 p-3 text-xs text-faint">
               Сервер не передал команду для этого шага.
@@ -170,7 +236,15 @@ export function NodeInspector({ step, steps, platform, onSelect, onClose }: Node
           className="inline-flex items-center gap-1.5 text-xs font-medium text-comet transition hover:brightness-125"
         >
           Документация
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="h-3 w-3"
+          >
             <path d="M7 17L17 7M9 7h8v8" />
           </svg>
         </a>
