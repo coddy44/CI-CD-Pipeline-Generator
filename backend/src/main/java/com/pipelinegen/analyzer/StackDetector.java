@@ -45,9 +45,11 @@ import java.util.Set;
 public class StackDetector {
 
     private static final Set<String> EXCLUDED_DIRECTORIES = Set.of(
-            ".git", "node_modules", ".venv", "venv", "target", "build", "dist", "vendor", "__pycache__");
+            "node_modules", ".venv", "venv", "target", "build", "dist", "vendor", "__pycache__");
     private static final int MAX_ENTRIES = 20_000;
     private static final int MAX_MANIFEST_BYTES = 1_048_576;
+    private static final int MAX_MAVEN_PATH_LENGTH = 4_096;
+    private static final int MAX_MAVEN_SUBSTITUTIONS = 32;
     private static final Pattern MAVEN_PROPERTY = Pattern.compile("\\$\\{([^{}]+)}");
     private final JsonMapper jsonMapper = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -61,11 +63,12 @@ public class StackDetector {
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Ожидается папка репозитория, не символическая ссылка");
         }
-        Set<String> files = collectFiles(directory);
         var candidates = new ArrayList<DetectedStack>();
         var problems = new ArrayList<UnsupportedStackException>();
-        if (files.contains("pom.xml")) {
-            addCandidate(candidates, problems, () -> detectMaven(directory, files));
+        MavenProject maven = readMavenProject(directory, problems);
+        Set<String> files = collectFiles(directory, maven);
+        if (maven != null) {
+            addCandidate(candidates, problems, () -> detectMaven(maven, files));
         }
         if (files.contains("requirements.txt") || files.contains("pyproject.toml") || files.contains("setup.py")) {
             addCandidate(candidates, problems, () -> detectPython(directory, files));
@@ -101,14 +104,36 @@ public class StackDetector {
         }
     }
 
-    private static DetectedStack detectMaven(Path directory, Set<String> files) throws IOException {
-        Element pom = parsePom(readManifest(directory, "pom.xml"));
+    private record MavenProject(Element pom, String sourcePrefix, String testPrefix) {
+        boolean hasSourceDirectoryUnder(String prefix) {
+            return sourcePrefix.startsWith(prefix) || testPrefix.startsWith(prefix);
+        }
+
+        boolean containsSource(String path) {
+            return path.startsWith(sourcePrefix) || path.startsWith(testPrefix);
+        }
+    }
+
+    private static MavenProject readMavenProject(Path directory, List<UnsupportedStackException> problems) throws IOException {
+        if (!Files.isRegularFile(directory.resolve("pom.xml"), LinkOption.NOFOLLOW_LINKS)) return null;
+        try {
+            Element pom = parsePom(readManifest(directory, "pom.xml"));
+            Element properties = child(pom, "properties");
+            Element build = child(pom, "build");
+            return new MavenProject(pom, mavenSourcePrefix(build, properties, "sourceDirectory", "src/main/java/"),
+                    mavenSourcePrefix(build, properties, "testSourceDirectory", "src/test/java/"));
+        } catch (UnsupportedStackException e) {
+            problems.add(e);
+            return null;
+        }
+    }
+
+    private static DetectedStack detectMaven(MavenProject project, Set<String> files) {
+        Element pom = project.pom();
         Element properties = child(pom, "properties");
         Element build = child(pom, "build");
-        String sourcePrefix = mavenSourcePrefix(build, properties, "sourceDirectory", "src/main/java/");
-        String testPrefix = mavenSourcePrefix(build, properties, "testSourceDirectory", "src/test/java/");
-        boolean hasTests = hasJavaSources(files, testPrefix);
-        if (!hasTests && !hasJavaSources(files, sourcePrefix)) {
+        boolean hasTests = hasJavaSources(files, project.testPrefix());
+        if (!hasTests && !hasJavaSources(files, project.sourcePrefix())) {
             throw new UnsupportedStackException("Исходники Java не найдены в каталогах исходников Maven");
         }
         Element parent = child(pom, "parent");
@@ -139,18 +164,34 @@ public class StackDetector {
     private static String mavenSourcePrefix(Element build, Element properties, String field, String defaultPrefix) {
         String configured = value(build, field);
         if (configured == null || configured.isBlank()) return defaultPrefix;
-        String relative = configured.replace('\\', '/').replaceFirst("^\\$\\{(?:project\\.)?basedir}(?=/|$)", ".");
-        relative = MAVEN_PROPERTY.matcher(relative).replaceAll(match -> Matcher.quoteReplacement(
-                Objects.requireNonNullElse(value(properties, match.group(1)), match.group()))).replace('\\', '/');
+        String relative = expandMavenPath(configured, properties);
         try {
-            Path path = Path.of(relative).normalize();
-            if (path.getRoot() == null && !path.startsWith("..") && !relative.contains("${") && relative.indexOf(':') < 0) {
-                String prefix = path.toString().replace('\\', '/');
-                return prefix.isEmpty() ? "" : prefix + "/";
+            if (relative != null && !relative.contains("${") && relative.indexOf(':') < 0) {
+                Path path = Path.of(relative.replace('\\', '/')).normalize();
+                if (path.getRoot() == null && !path.startsWith("..")) {
+                    String prefix = path.toString().replace('\\', '/');
+                    return prefix.isEmpty() ? "" : prefix + "/";
+                }
             }
         } catch (InvalidPathException ignored) {
         }
         throw new UnsupportedStackException("Maven build/" + field + " должен указывать на каталог внутри репозитория");
+    }
+
+    private static String expandMavenPath(String path, Element properties) {
+        for (int step = 0; step <= MAX_MAVEN_SUBSTITUTIONS && path.length() <= MAX_MAVEN_PATH_LENGTH; step++) {
+            Matcher property = MAVEN_PROPERTY.matcher(path);
+            if (!property.find()) return path;
+            String name = property.group(1);
+            String replacement = switch (name) {
+                case "basedir", "project.basedir" -> property.start() == 0
+                        && (property.end() == path.length() || "/\\".indexOf(path.charAt(property.end())) >= 0) ? "." : null;
+                default -> value(properties, name);
+            };
+            if (replacement == null || replacement.length() > MAX_MAVEN_PATH_LENGTH) return null;
+            path = path.substring(0, property.start()) + replacement + path.substring(property.end());
+        }
+        return null;
     }
 
     private static boolean hasJavaSources(Set<String> files, String directoryPrefix) {
@@ -355,10 +396,11 @@ public class StackDetector {
         }
     }
 
-    private static Set<String> collectFiles(Path directory) throws IOException {
+    private static Set<String> collectFiles(Path directory, MavenProject maven) throws IOException {
         Set<String> files = new HashSet<>();
         Files.walkFileTree(directory, new SimpleFileVisitor<>() {
             private int entries;
+            private Path mavenOnlyRoot;
 
             private void countEntry() throws IOException {
                 if (++entries > MAX_ENTRIES) {
@@ -369,17 +411,37 @@ public class StackDetector {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) throws IOException {
                 countEntry();
-                return !dir.equals(directory) && EXCLUDED_DIRECTORIES.contains(dir.getFileName().toString())
-                        ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                if (dir.equals(directory)) return FileVisitResult.CONTINUE;
+                String name = dir.getFileName().toString();
+                if (".git".equalsIgnoreCase(name)) return FileVisitResult.SKIP_SUBTREE;
+                boolean excluded = EXCLUDED_DIRECTORIES.contains(name);
+                if (excluded || mavenOnlyRoot != null) {
+                    String prefix = directory.relativize(dir).toString().replace('\\', '/') + "/";
+                    if (maven == null || !(maven.hasSourceDirectoryUnder(prefix)
+                            || !excluded && maven.containsSource(prefix))) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    if (mavenOnlyRoot == null) mavenOnlyRoot = dir;
+                }
+                return FileVisitResult.CONTINUE;
             }
 
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
                 countEntry();
                 if (attributes.isRegularFile()) {
-                    files.add(directory.relativize(file).toString().replace('\\', '/'));
+                    String relative = directory.relativize(file).toString().replace('\\', '/');
+                    if (mavenOnlyRoot == null || relative.endsWith(".java") && maven.containsSource(relative)) {
+                        files.add(relative);
+                    }
                 }
                 return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException error) throws IOException {
+                if (dir.equals(mavenOnlyRoot)) mavenOnlyRoot = null;
+                return super.postVisitDirectory(dir, error);
             }
         });
         return files;

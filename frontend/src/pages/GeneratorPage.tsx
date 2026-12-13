@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { generatePipeline, BackendError } from "../api/client";
+import { useEffect, useState } from "react";
+import { generatePipeline, getGitHubSession, BackendError } from "../api/client";
+import type { GitHubSession } from "../api/client";
 import type { GenerateResponse } from "../api/types";
 import { RepoForm } from "../components/RepoForm";
 import { WarningsList } from "../components/WarningsList";
@@ -13,6 +14,13 @@ export function GeneratorPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<GenerateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [github, setGitHub] = useState<GitHubSession | null>(null);
+
+  useEffect(() => {
+    getGitHubSession().then(setGitHub).catch(() => setGitHub(null));
+  }, []);
+
+  const clearLogin = () => setGitHub((session) => session && { ...session, login: null });
 
   const handleGenerate = async (
     repoUrl: string,
@@ -28,6 +36,7 @@ export function GeneratorPage() {
       setResult(data);
     } catch (err) {
       if (err instanceof BackendError) {
+        if (err.status === 401 && err.code === "GITHUB_LOGIN_REQUIRED") clearLogin();
         setError(
           `${err.message}${err.details.length ? ": " + err.details.join(", ") : ""}`,
         );
@@ -79,7 +88,8 @@ export function GeneratorPage() {
             <RepoForm
               onSubmit={handleGenerate}
               isLoading={isLoading}
-              onLogout={() => { setResult(null); setError(null); }}
+              github={github}
+              onLogout={() => { clearLogin(); setResult(null); setError(null); }}
             />
             {error && (
               <div className="anim-fade-up rounded-lg border border-redshift/30 bg-redshift/10 p-3 text-sm text-redshift">

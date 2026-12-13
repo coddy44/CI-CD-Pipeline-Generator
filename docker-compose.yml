@@ -2,7 +2,10 @@
 # Открыть: http://localhost:8081
 services:
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: backend
     environment:
       # Сколько памяти отдаём JVM; общий лимит контейнера задан ниже
       JAVA_OPTS: "-XX:MaxRAMPercentage=75"

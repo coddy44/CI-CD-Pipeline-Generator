@@ -1,0 +1,13 @@
+**
+!backend/pom.xml
+!backend/src/
+!backend/src/**
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.ts
+!frontend/tsconfig*.json
+!frontend/public/
+!frontend/public/**
+!frontend/src/
+!frontend/src/**
