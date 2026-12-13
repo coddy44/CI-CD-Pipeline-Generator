@@ -7,11 +7,11 @@ import {
   Panel,
   ReactFlow,
   ReactFlowProvider,
+  ViewportPortal,
   useEdgesState,
   useNodes,
   useNodesState,
   useReactFlow,
-  useStore,
   useUpdateNodeInternals,
 } from "@xyflow/react";
 import type { Edge, Node } from "@xyflow/react";
@@ -49,6 +49,7 @@ interface LaneBox {
   minY: number;
   maxX: number;
   maxY: number;
+  count: number;
 }
 
 function getLayoutedElements(nodes: Node[], edges: Edge[], direction = "LR") {
@@ -174,7 +175,6 @@ function GraphCanvas({
   return (
     <div className="relative flex h-full w-full">
       <div className="relative min-w-0 flex-1">
-        <StageLanes />
         <ReactFlow
           className="relative z-10"
           nodes={nodes}
@@ -199,6 +199,7 @@ function GraphCanvas({
             size={1.4}
           />
           <Controls position="top-right" showInteractive={false} />
+          <StageLanes />
           {stack && (
             <Panel position="top-left" className="m-3 max-w-[min(70%,560px)]">
               <StackBadges stack={stack} />
@@ -232,7 +233,6 @@ function GraphCanvas({
 
 function StageLanes() {
   const nodes = useNodes();
-  const [offsetX, offsetY, zoom] = useStore((state) => state.transform);
 
   const groups = new Map<string, LaneBox>();
   nodes.forEach((node) => {
@@ -245,47 +245,50 @@ function StageLanes() {
       minY: Infinity,
       maxX: -Infinity,
       maxY: -Infinity,
+      count: 0,
     };
     box.minX = Math.min(box.minX, node.position.x);
     box.minY = Math.min(box.minY, node.position.y);
     box.maxX = Math.max(box.maxX, node.position.x + width);
     box.maxY = Math.max(box.maxY, node.position.y + height);
+    box.count += 1;
     groups.set(stage, box);
   });
 
-  if (groups.size < 2 || zoom === 0) return null;
+  if (groups.size === 0) return null;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+    <ViewportPortal>
       {[...groups.entries()].map(([stage, box], index) => {
         const color = STAGE_COLORS[index % STAGE_COLORS.length];
-        const left = (box.minX - 26) * zoom + offsetX;
-        const top = (box.minY - 36) * zoom + offsetY;
-        const width = (box.maxX - box.minX + 52) * zoom;
-        const height = (box.maxY - box.minY + 58) * zoom;
         return (
           <div
             key={stage}
-            className="absolute rounded-2xl border"
+            className="pointer-events-none absolute rounded-2xl border"
             style={{
-              left,
-              top,
-              width,
-              height,
-              borderColor: `${color}2e`,
-              backgroundColor: `${color}0a`,
+              left: box.minX - 28,
+              top: box.minY - 46,
+              width: box.maxX - box.minX + 56,
+              height: box.maxY - box.minY + 70,
+              borderColor: `${color}59`,
+              backgroundColor: `${color}12`,
+              zIndex: -1,
             }}
           >
             <span
-              className="absolute left-3 top-1.5 text-[10px] font-bold uppercase tracking-[0.18em]"
-              style={{ color: `${color}b3` }}
+              className="absolute left-3 top-2 rounded-md border px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.18em]"
+              style={{
+                color,
+                borderColor: `${color}40`,
+                backgroundColor: "rgba(7, 11, 26, 0.85)",
+              }}
             >
-              {stage}
+              этап · {stage} · {box.count}
             </span>
           </div>
         );
       })}
-    </div>
+    </ViewportPortal>
   );
 }
 
