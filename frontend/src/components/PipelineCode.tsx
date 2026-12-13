@@ -10,8 +10,13 @@ interface PipelineCodeProps {
   onSelectStep?: (id: string | null) => void;
 }
 
+interface LineRange {
+  start: number;
+  end: number;
+}
+
 interface LineMapping {
-  highlighted: Set<number>;
+  ranges: Map<string, LineRange>;
   ownerByLine: Map<number, string>;
 }
 
@@ -24,31 +29,76 @@ function getLanguage(fileName: string) {
   return "text";
 }
 
-function buildLineMapping(
-  content: string,
-  step: PipelineStep | null,
-): LineMapping {
-  const empty: LineMapping = { highlighted: new Set(), ownerByLine: new Map() };
-  const command = step?.details?.command ?? "";
-  const commandLines = new Set(
-    command
+function lineVariants(line: string): string[] {
+  const trimmed = line.trim();
+  const variants = [trimmed];
+  if (trimmed.startsWith("- ")) variants.push(trimmed.slice(2).trim());
+  if (trimmed.startsWith("run: ")) variants.push(trimmed.slice(5).trim());
+  const sh = trimmed.match(/^sh\s+(['"])([\s\S]*)\1$/);
+  if (sh) variants.push(sh[2]);
+  return variants;
+}
+
+function buildLineMapping(content: string, steps: PipelineStep[]): LineMapping {
+  const lines = content.split("\n");
+  const ranges = new Map<string, LineRange>();
+  const ownerByLine = new Map<number, string>();
+  let cursor = 0;
+
+  for (const step of steps) {
+    const commandLines = (step.details?.command ?? "")
       .split("\n")
       .map((line) => line.trim())
-      .filter(Boolean),
-  );
-  if (!step || commandLines.size === 0) return empty;
+      .filter(Boolean);
+    if (commandLines.length === 0) continue;
 
-  const mapping: LineMapping = {
-    highlighted: new Set(),
-    ownerByLine: new Map(),
-  };
-  content.split("\n").forEach((line, index) => {
-    if (commandLines.has(line.trim())) {
-      mapping.highlighted.add(index + 1);
-      mapping.ownerByLine.set(index + 1, step.id);
+    let start = -1;
+    for (let i = cursor; i < lines.length; i++) {
+      if (lineVariants(lines[i]).includes(commandLines[0])) {
+        start = i;
+        break;
+      }
     }
-  });
-  return mapping;
+    if (start === -1) continue;
+
+    let end = start;
+    for (let k = 1; k < commandLines.length; k++) {
+      const index = start + k;
+      if (
+        index < lines.length &&
+        lineVariants(lines[index]).includes(commandLines[k])
+      ) {
+        end = index;
+      } else {
+        break;
+      }
+    }
+
+    let rangeStart = start;
+    const above = lines[start - 1]?.trim();
+    if (above === "- |-" || above === "run: |-" || above === "run: |") {
+      rangeStart = start - 1;
+    }
+    for (let i = rangeStart - 1; i >= Math.max(0, rangeStart - 3); i--) {
+      const trimmed = lines[i].trim();
+      if (
+        trimmed === `- name: ${step.label}` ||
+        trimmed.startsWith(`stage('${step.stage}')`) ||
+        trimmed === `${step.id}:`
+      ) {
+        rangeStart = i;
+        break;
+      }
+    }
+
+    ranges.set(step.id, { start: rangeStart + 1, end: end + 1 });
+    for (let line = rangeStart + 1; line <= end + 1; line++) {
+      ownerByLine.set(line, step.id);
+    }
+    cursor = end + 1;
+  }
+
+  return { ranges, ownerByLine };
 }
 
 export function PipelineCode({
@@ -61,11 +111,23 @@ export function PipelineCode({
   const timerRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  const selectedStep = steps.find((step) => step.id === selectedStepId) ?? null;
   const mapping = useMemo(
-    () => buildLineMapping(pipeline.content, selectedStep),
-    [pipeline.content, selectedStep],
+    () => buildLineMapping(pipeline.content, steps),
+    [pipeline.content, steps],
   );
+  const selectedStep = steps.find((step) => step.id === selectedStepId) ?? null;
+  const selectedRange = selectedStepId
+    ? (mapping.ranges.get(selectedStepId) ?? null)
+    : null;
+
+  const highlighted = useMemo(() => {
+    const lines = new Set<number>();
+    if (!selectedRange) return lines;
+    for (let line = selectedRange.start; line <= selectedRange.end; line++) {
+      lines.add(line);
+    }
+    return lines;
+  }, [selectedRange]);
 
   useEffect(
     () => () => {
@@ -75,12 +137,11 @@ export function PipelineCode({
   );
 
   useEffect(() => {
-    if (mapping.highlighted.size === 0) return;
-    const firstLine = Math.min(...mapping.highlighted);
+    if (!selectedRange) return;
     const code = scrollRef.current?.querySelector("code");
-    const line = code?.children[firstLine - 1];
+    const line = code?.children[selectedRange.start - 1];
     line?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [mapping]);
+  }, [selectedRange]);
 
   const handleCopy = async () => {
     try {
@@ -133,12 +194,24 @@ export function PipelineCode({
           </button>
         </div>
       </div>
-      {selectedStep && mapping.highlighted.size > 0 && (
+
+      {selectedStep && selectedRange && (
         <p className="text-[11px] text-faint">
-          Подсвечены строки шага «{selectedStep.label}». Клик по строке снимет
-          выбор.
+          Шаг «{selectedStep.label}» — строки {selectedRange.start}–
+          {selectedRange.end}. Повторный клик по строке снимает выбор.
         </p>
       )}
+      {selectedStep && !selectedRange && (
+        <p className="text-[11px] text-flare/80">
+          Для шага «{selectedStep.label}» не удалось найти строки в файле.
+        </p>
+      )}
+      {!selectedStep && steps.length > 0 && (
+        <p className="text-[11px] text-faint">
+          Клик по узлу графа или по строке команды связывает граф и конфиг.
+        </p>
+      )}
+
       <div
         ref={scrollRef}
         className="max-h-[420px] overflow-auto rounded-lg border border-line/70 lg:max-h-none"
@@ -157,17 +230,18 @@ export function PipelineCode({
           }}
           lineNumberStyle={{ color: "#3d4a80", minWidth: "2.2em" }}
           lineProps={(lineNumber: number) => {
-            const isHighlighted = mapping.highlighted.has(lineNumber);
+            const isHighlighted = highlighted.has(lineNumber);
+            const isOwnable = mapping.ownerByLine.has(lineNumber);
             return {
-              onClick: isHighlighted
+              className: isOwnable ? "code-line-ownable" : undefined,
+              onClick: isOwnable
                 ? () => handleLineClick(lineNumber)
                 : undefined,
               style: isHighlighted
                 ? {
-                    background: "rgba(91, 140, 255, 0.14)",
+                    background: "rgba(91, 140, 255, 0.16)",
                     boxShadow: "inset 2px 0 0 #5b8cff",
                     borderRadius: 2,
-                    cursor: onSelectStep ? "pointer" : undefined,
                   }
                 : undefined,
             };
