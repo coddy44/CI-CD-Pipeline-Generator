@@ -14,9 +14,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Base64;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
@@ -70,6 +72,52 @@ class CloneHttpBudgetTest {
                 server.stop(0);
             }
         }
+    }
+
+    @Test
+    void loadsPrivateGitSnapshotWithInstallationToken() throws Exception {
+        Path remote = root.resolve("private");
+        Path output = Files.createDirectory(root.resolve("checkout"));
+        String basic = "Basic " + Base64.getEncoder().encodeToString(
+                "x-access-token:test-installation-token".getBytes(StandardCharsets.UTF_8));
+
+        try (Git git = Git.init().setDirectory(remote.toFile()).setInitialBranch("trunk").call();
+             var repository = CloneWorker.newRepository()) {
+            Files.writeString(remote.resolve("pom.xml"), "<project><artifactId>private</artifactId></project>");
+            Files.createDirectories(remote.resolve("src/main/java"));
+            Files.writeString(remote.resolve("src/main/java/App.java"), "class App {}");
+            git.add().addFilepattern(".").call();
+            git.commit().setMessage("fixture").setAuthor("Test", "test@example.com")
+                    .setCommitter("Test", "test@example.com").call();
+
+            var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/repo/info/refs", exchange -> {
+                if (authenticated(exchange, basic)) advertise(git.getRepository(), exchange);
+            });
+            server.createContext("/repo/git-upload-pack", exchange -> {
+                if (authenticated(exchange, basic)) upload(git.getRepository(), exchange);
+            });
+            server.start();
+            try {
+                String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/repo";
+                var budget = new CloneHttpBudget(100_000, address -> address.getHost().equals("127.0.0.1"));
+                assertThrows(GitAPIException.class, () -> CloneWorker.discoverBranch(url, 5, budget::configure));
+                var transport = CloneWorker.transport(budget, "test-installation-token");
+                assertEquals("trunk", CloneWorker.discoverBranch(url, 5, transport));
+                CloneWorker.fetch(repository, output, url, "trunk", 100_000, 5, transport);
+                assertEquals("MAVEN", new StackDetector().detect(output).buildTool().name());
+            } finally {
+                server.stop(0);
+            }
+        }
+    }
+
+    private static boolean authenticated(HttpExchange exchange, String expected) throws IOException {
+        if (expected.equals(exchange.getRequestHeaders().getFirst("Authorization"))) return true;
+        try (exchange) {
+            exchange.sendResponseHeaders(404, -1);
+        }
+        return false;
     }
 
     private static void advertise(Repository repository, HttpExchange exchange) throws IOException {

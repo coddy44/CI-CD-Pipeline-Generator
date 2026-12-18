@@ -15,16 +15,21 @@ import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.transport.RefSpec;
 import org.eclipse.jgit.transport.TagOpt;
+import org.eclipse.jgit.transport.TransportHttp;
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.treewalk.TreeWalk;
 import org.eclipse.jgit.util.FS;
 
+import java.io.DataInputStream;
 import java.io.IOException;
+import java.net.URI;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Base64;
 import java.util.Map;
 
 public final class CloneWorker {
@@ -42,27 +47,40 @@ public final class CloneWorker {
     }
 
     public static void run(String[] args) {
-        Thread.ofVirtual().start(() -> {
-            try {
-                if (System.in.read() == -1) Runtime.getRuntime().halt(STORAGE);
-            } catch (IOException e) {
-                Runtime.getRuntime().halt(STORAGE);
-            }
-        });
         Path workspace = Path.of(args[1]);
         String remote = args[2];
         String branch = args[3];
         long maximum = Long.parseLong(args[4]);
         int timeout = Integer.parseInt(args[5]);
         FS.DETECTED.setUserHome(workspace.toFile());
-        var budget = new CloneHttpBudget(maximum, JGitRepositoryClient::allowsHttpConnection);
+        var channel = new DataInputStream(System.in);
+        String token;
+        try {
+            token = channel.readUTF();
+        } catch (IOException e) {
+            System.exit(STORAGE);
+            return;
+        }
+        Thread.ofVirtual().start(() -> {
+            try {
+                if (channel.read() == -1) Runtime.getRuntime().halt(STORAGE);
+            } catch (IOException e) {
+                Runtime.getRuntime().halt(STORAGE);
+            }
+        });
+        var budget = new CloneHttpBudget(maximum, url -> JGitRepositoryClient.allowsHttpConnection(url)
+                && (token.isEmpty() || "github.com".equalsIgnoreCase(url.getHost())));
+        var transport = transport(budget, token);
         try {
             JGitRepositoryClient.validateUrl(remote);
+            if (!token.isEmpty() && !"github.com".equalsIgnoreCase(URI.create(remote).getHost())) {
+                throw new RepositoryAccessException("Токен GitHub App разрешён только для GitHub", null);
+            }
             try (var repository = newRepository()) {
-                String defaultBranch = discoverBranch(remote, timeout, budget::configure);
+                String defaultBranch = discoverBranch(remote, timeout, transport);
                 Path directory = Files.createDirectory(workspace.resolve(FILES));
                 fetch(repository, directory, remote, branch.isEmpty() ? defaultBranch : branch,
-                        maximum, timeout, budget::configure);
+                        maximum, timeout, transport);
                 Files.writeString(workspace.resolve(RESULT), defaultBranch, StandardOpenOption.CREATE_NEW);
             }
         } catch (RepositoryLimitException | OutOfMemoryError e) {
@@ -72,6 +90,18 @@ public final class CloneWorker {
         } catch (IOException e) {
             System.exit(STORAGE);
         }
+    }
+
+    static TransportConfigCallback transport(CloneHttpBudget budget, String token) {
+        return connection -> {
+            budget.configure(connection);
+            if (!token.isEmpty()) {
+                connection.setCredentialsProvider(new UsernamePasswordCredentialsProvider("x-access-token", token));
+                String credentials = Base64.getEncoder().encodeToString(
+                        ("x-access-token:" + token).getBytes(StandardCharsets.UTF_8));
+                ((TransportHttp) connection).setAdditionalHeaders(Map.of("Authorization", "Basic " + credentials));
+            }
+        };
     }
 
     static InMemoryRepository newRepository() throws IOException {

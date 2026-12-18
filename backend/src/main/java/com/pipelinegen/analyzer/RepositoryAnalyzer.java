@@ -1,5 +1,6 @@
 package com.pipelinegen.analyzer;
 
+import com.pipelinegen.exception.RepositoryAccessException;
 import com.pipelinegen.model.ProjectStack;
 
 /**
@@ -16,4 +17,8 @@ public interface RepositoryAnalyzer {
      * @throws com.pipelinegen.exception.RepositoryAccessException если репозиторий недоступен
      */
     ProjectStack analyze(String repoUrl, String branch);
+
+    default ProjectStack analyzePrivate(String repoUrl, String branch, String installationToken) {
+        throw new RepositoryAccessException("Приватный анализ недоступен в текущем режиме", null);
+    }
 }

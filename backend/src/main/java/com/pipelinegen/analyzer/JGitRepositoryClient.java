@@ -58,7 +58,14 @@ public class JGitRepositoryClient {
     }
 
     public ClonedRepository cloneRepository(String repoUrl, String branch) throws IOException {
+        return cloneRepository(repoUrl, branch, null);
+    }
+
+    ClonedRepository cloneRepository(String repoUrl, String branch, String token) throws IOException {
         validateUrl(repoUrl);
+        if (token != null && !"github.com".equalsIgnoreCase(URI.create(repoUrl).getHost())) {
+            throw new RepositoryAccessException("Токен GitHub App разрешён только для GitHub", null);
+        }
         String requestedBranch = validateBranch(branch);
         if (!cloneSlots.tryAcquire()) {
             throw new RepositoryBusyException();
@@ -73,7 +80,7 @@ public class JGitRepositoryClient {
         }
         try {
             String defaultBranch = CloneProcess.run(workspace, repoUrl, requestedBranch,
-                    maxCloneBytes, timeoutSeconds, deadline);
+                    maxCloneBytes, timeoutSeconds, deadline, token);
             Path directory = workspace.directory().resolve(CloneWorker.FILES);
             return new ClonedRepository(workspace, directory,
                     requestedBranch == null ? defaultBranch : requestedBranch, defaultBranch);

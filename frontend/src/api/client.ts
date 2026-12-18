@@ -6,6 +6,29 @@ import type {
 } from "./types";
 
 const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8080/api/v1";
+const GITHUB_AUTH = `${BASE_URL}/auth/github`;
+
+export const githubLoginUrl = `${GITHUB_AUTH}/login`;
+
+export interface GitHubSession {
+  enabled: boolean;
+  login: string | null;
+}
+
+export async function getGitHubSession(): Promise<GitHubSession> {
+  const res = await fetch(`${GITHUB_AUTH}/session`, { credentials: "include" });
+  if (!res.ok) throw new Error("Не удалось проверить вход через GitHub");
+  return (await res.json()) as GitHubSession;
+}
+
+export async function githubLogout(): Promise<void> {
+  const res = await fetch(`${GITHUB_AUTH}/logout`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+  });
+  if (!res.ok) throw new Error("Не удалось выйти из GitHub");
+}
 
 export class BackendError extends Error {
   status: number;
@@ -39,6 +62,7 @@ export async function generatePipeline(
 ): Promise<GenerateResponse> {
   const res = await fetch(`${BASE_URL}/pipelines/generate`, {
     method: "POST",
+    credentials: req.privateRepository ? "include" : "same-origin",
     headers: {
       "Content-Type": "application/json",
     },

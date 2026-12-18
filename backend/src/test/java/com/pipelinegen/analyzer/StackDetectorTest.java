@@ -36,6 +36,89 @@ class StackDetectorTest {
                 java.util.List.of("spring-boot"), true, true));
     }
 
+    @Test
+    void detectsMavenWithSourcesDirectlyUnderSrc() throws IOException {
+        write("pom.xml", POM.formatted("<build><sourceDirectory>src</sourceDirectory></build>"));
+        write("src/com/example/App.java", "");
+
+        var stack = detector.detect(root);
+        assertThat(stack.language()).isEqualTo(Language.JAVA);
+        assertThat(stack.buildTool()).isEqualTo(BuildTool.MAVEN);
+        assertThat(stack.hasTests()).isFalse();
+    }
+
+    @Test
+    void detectsTestsInDeclaredMavenDirectory() throws IOException {
+        write("pom.xml", POM.formatted("""
+                <properties><test.dir>app/checks</test.dir></properties>
+                <build><testSourceDirectory>${project.basedir}/${test.dir}</testSourceDirectory></build>
+                """));
+        write("src/main/java/App.java", "");
+        write("src/test/java/IgnoredTest.java", "");
+        write("app/checks-other/IgnoredTest.java", "");
+        assertThat(detector.detect(root).hasTests()).isFalse();
+
+        write("app/checks/com/example/AppTest.java", "");
+        assertThat(detector.detect(root).hasTests()).isTrue();
+    }
+
+    @Test
+    void checksDeclaredMavenRootsInsideExcludedDirectories() throws IOException {
+        write("pom.xml", POM.formatted("""
+                <build>
+                  <sourceDirectory>target/custom/main</sourceDirectory>
+                  <testSourceDirectory>build/tests</testSourceDirectory>
+                </build>
+                """));
+        write("target/custom/main/com/example/App.java", "");
+        write("build/tests-other/IgnoredTest.java", "");
+        write("build/package.json", "{\"packageManager\":\"npm@10.0.0\"}");
+        write("build/tests/index.ts", "");
+        var stack = detector.detect(root);
+        assertThat(stack.language()).isEqualTo(Language.JAVA);
+        assertThat(stack.hasTests()).isFalse();
+
+        write("build/tests/com/example/AppTest.java", "");
+        assertThat(detector.detect(root).hasTests()).isTrue();
+    }
+
+    @Test
+    void resolvesMavenPropertiesThatReferenceTheRepositoryRoot() throws IOException {
+        write("pom.xml", POM.formatted("""
+                <properties>
+                  <app.dir>${project.basedir}/app</app.dir>
+                  <java.dir>${app.dir}/main</java.dir>
+                </properties>
+                <build><sourceDirectory>${java.dir}</sourceDirectory></build>
+                """));
+        write("app/main/com/example/App.java", "");
+        assertThat(detector.detect(root).buildTool()).isEqualTo(BuildTool.MAVEN);
+    }
+
+    @Test
+    void rejectsCyclicMavenDirectoryProperties() throws IOException {
+        write("pom.xml", POM.formatted("""
+                <properties><app.dir>${other.dir}</app.dir><other.dir>${app.dir}</other.dir></properties>
+                <build><sourceDirectory>${app.dir}</sourceDirectory></build>
+                """));
+        rejects("build/sourceDirectory");
+    }
+
+    @Test
+    void neverScansGitMetadataAsMavenSources() throws IOException {
+        write("pom.xml", POM.formatted("<build><sourceDirectory>.git/sources</sourceDirectory></build>"));
+        write(".git/sources/App.java", "");
+        rejects("Исходники Java не найдены");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"../outside", "/outside", "C:/outside", "${unknown}"})
+    void rejectsUnsupportedMavenSourceDirectory(String directory) throws IOException {
+        write("pom.xml", POM.formatted("<build><sourceDirectory>" + directory + "</sourceDirectory></build>"));
+        write("src/main/java/Ignored.java", "");
+        rejects("build/sourceDirectory");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"js", "ts"})
     void detectsNpmWithBom(String extension) throws IOException {

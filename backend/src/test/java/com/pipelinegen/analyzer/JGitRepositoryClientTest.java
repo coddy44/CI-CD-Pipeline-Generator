@@ -132,7 +132,7 @@ class JGitRepositoryClientTest {
                 : new RepositoryLimitException("size");
 
         try (var worker = mockStatic(CloneProcess.class)) {
-            worker.when(() -> CloneProcess.run(any(RepositoryWorkspace.class), eq(URL), isNull(), eq(4096L), eq(30), anyLong()))
+            worker.when(() -> CloneProcess.run(any(RepositoryWorkspace.class), eq(URL), isNull(), eq(4096L), eq(30), anyLong(), isNull()))
                     .thenAnswer(call -> {
                         RepositoryWorkspace workspace = call.getArgument(0);
                         Files.writeString(workspace.directory().resolve("partial.txt"), "partial clone");
@@ -150,7 +150,7 @@ class JGitRepositoryClientTest {
     void rejectsAnotherCloneUntilTheFirstCopyIsClosed() throws Exception {
         var client = new JGitRepositoryClient(root, 30, 60, 4096L, 1);
         try (var worker = mockStatic(CloneProcess.class)) {
-            worker.when(() -> CloneProcess.run(any(RepositoryWorkspace.class), eq(URL), isNull(), eq(4096L), eq(30), anyLong()))
+            worker.when(() -> CloneProcess.run(any(RepositoryWorkspace.class), eq(URL), isNull(), eq(4096L), eq(30), anyLong(), isNull()))
                     .thenAnswer(call -> {
                         RepositoryWorkspace workspace = call.getArgument(0);
                         Files.createDirectory(workspace.directory().resolve(CloneWorker.FILES));

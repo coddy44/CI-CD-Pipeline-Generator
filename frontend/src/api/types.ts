@@ -4,6 +4,7 @@ export interface GenerateRequest {
   repoUrl: string;
   branch?: string;
   ciPlatform: CiPlatform;
+  privateRepository?: boolean;
 }
 
 export interface SupportedResponse {

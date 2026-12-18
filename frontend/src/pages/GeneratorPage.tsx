@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { generatePipeline, BackendError } from "../api/client";
+import { useEffect, useState } from "react";
+import { generatePipeline, getGitHubSession, BackendError } from "../api/client";
+import type { GitHubSession } from "../api/client";
 import type { GenerateResponse } from "../api/types";
 import { RepoForm } from "../components/RepoForm";
 import { WarningsList } from "../components/WarningsList";
@@ -13,20 +14,29 @@ export function GeneratorPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<GenerateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [github, setGitHub] = useState<GitHubSession | null>(null);
+
+  useEffect(() => {
+    getGitHubSession().then(setGitHub).catch(() => setGitHub(null));
+  }, []);
+
+  const clearLogin = () => setGitHub((session) => session && { ...session, login: null });
 
   const handleGenerate = async (
     repoUrl: string,
     ciPlatform: string,
     branch?: string,
+    privateRepository?: boolean,
   ) => {
     setIsLoading(true);
     setError(null);
     setResult(null);
     try {
-      const data = await generatePipeline({ repoUrl, ciPlatform, branch });
+      const data = await generatePipeline({ repoUrl, ciPlatform, branch, privateRepository });
       setResult(data);
     } catch (err) {
       if (err instanceof BackendError) {
+        if (err.status === 401 && err.code === "GITHUB_LOGIN_REQUIRED") clearLogin();
         setError(
           `${err.message}${err.details.length ? ": " + err.details.join(", ") : ""}`,
         );
@@ -75,7 +85,12 @@ export function GeneratorPage() {
             <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-faint">
               Параметры запуска
             </p>
-            <RepoForm onSubmit={handleGenerate} isLoading={isLoading} />
+            <RepoForm
+              onSubmit={handleGenerate}
+              isLoading={isLoading}
+              github={github}
+              onLogout={() => { clearLogin(); setResult(null); setError(null); }}
+            />
             {error && (
               <div className="anim-fade-up rounded-lg border border-redshift/30 bg-redshift/10 p-3 text-sm text-redshift">
                 <strong className="font-semibold">Ошибка:</strong> {error}

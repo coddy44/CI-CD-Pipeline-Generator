@@ -91,10 +91,25 @@ jobs:
             | tee response.json
           grep -q '.gitlab-ci.yml' response.json
 
+      - name: Render image serves the frontend and API on one origin
+        run: |
+          docker build -f backend/Dockerfile -t pipegen-render .
+          docker run -d --name pipegen-render-smoke -p 127.0.0.1:8082:8080 pipegen-render
+          BASE=http://127.0.0.1:8082
+          # Docker принимает соединение раньше, чем стартует Spring, и сбрасывает его (curl: (56)).
+          # --retry-all-errors повторяет попытки и в этом случае, суммарно до двух минут.
+          curl -fsS --retry 60 --retry-delay 2 --retry-all-errors "$BASE/actuator/health"
+          curl -fsS "$BASE/" | grep -q '<div id="root">'
+          curl -fsS "$BASE/api/v1/auth/github/session" | grep -q '"enabled":false'
+
       - name: Show logs on failure
         if: failure()
-        run: docker compose logs --no-color
+        run: |
+          docker logs pipegen-render-smoke || true
+          docker compose logs --no-color
 
       - name: Stop services
         if: always()
-        run: docker compose down -v
+        run: |
+          docker rm -f pipegen-render-smoke || true
+          docker compose down -v

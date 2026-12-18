@@ -12,6 +12,10 @@ Spring Boot 4 · Java 21 · Maven · FreeMarker
 - Swagger UI: http://localhost:8080/swagger-ui.html
 - Health: http://localhost:8080/actuator/health
 
+### Приватный репозиторий GitHub
+
+Для локального входа зарегистрируйте GitHub App с callback URL `http://localhost:8080/api/v1/auth/github/callback`, правом `Contents: Read-only` и установкой на выбранный тестовый репозиторий. Backend читает `APP_GITHUB_CLIENT_ID`, `APP_GITHUB_CLIENT_SECRET` и `APP_GITHUB_PRIVATE_KEY_PATH`. После входа включите «Приватный репозиторий GitHub» в форме и укажите ссылку на репозиторий. Для конфигурации с другим адресом используются `APP_GITHUB_CALLBACK_URL` и `APP_GITHUB_FRONTEND_URL`. [Регистрация GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+
 ## Структура
 
 ```
