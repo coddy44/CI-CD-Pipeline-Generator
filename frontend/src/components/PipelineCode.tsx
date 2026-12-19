@@ -20,6 +20,8 @@ interface LineMapping {
   ownerByLine: Map<number, string>;
 }
 
+type ConfigKind = "jenkins" | "github" | "gitlab";
+
 const buttonClassName =
   "rounded-md border border-line bg-raised px-3 py-1.5 text-xs font-medium text-dim transition hover:border-pulsar/50 hover:text-star";
 
@@ -39,10 +41,122 @@ function lineVariants(line: string): string[] {
   return variants;
 }
 
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+function isBlank(line: string): boolean {
+  return line.trim() === "";
+}
+
+function detectKind(content: string): ConfigKind {
+  if (content.includes("pipeline {") || /^\s*stage\(/m.test(content))
+    return "jenkins";
+  if (/^\s*- name:/m.test(content)) return "github";
+  return "gitlab";
+}
+
+function trimTail(lines: string[], start: number, end: number): number {
+  let last = end;
+  while (last > start && isBlank(lines[last])) last--;
+  return last;
+}
+
+function gitlabJobBounds(lines: string[], index: number): LineRange | null {
+  const jobKey = /^[A-Za-z_][\w.-]*:\s*$/;
+  let start = -1;
+  for (let i = index; i >= 0; i--) {
+    if (jobKey.test(lines[i])) {
+      start = i;
+      break;
+    }
+  }
+  if (start === -1) return null;
+  let end = lines.length - 1;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (jobKey.test(lines[i])) {
+      end = i - 1;
+      break;
+    }
+  }
+  return { start, end: trimTail(lines, start, end) };
+}
+
+function jenkinsStageBounds(lines: string[], index: number): LineRange | null {
+  let start = -1;
+  for (let i = index; i >= 0; i--) {
+    if (/\bstage\(/.test(lines[i])) {
+      start = i;
+      break;
+    }
+  }
+  if (start === -1) return null;
+  let depth = 0;
+  for (let i = start; i < lines.length; i++) {
+    depth += (lines[i].match(/\{/g) ?? []).length;
+    depth -= (lines[i].match(/\}/g) ?? []).length;
+    if (depth <= 0) return { start, end: i };
+  }
+  return { start, end: lines.length - 1 };
+}
+
+function githubStepBounds(lines: string[], index: number): LineRange | null {
+  let start = -1;
+  let indent = 0;
+  for (let i = index; i >= 0; i--) {
+    const match = lines[i].match(/^(\s*)- name:/);
+    if (match) {
+      start = i;
+      indent = match[1].length;
+      break;
+    }
+  }
+  if (start === -1) return null;
+  let end = lines.length - 1;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (isBlank(lines[i])) continue;
+    const lineIndent = indentOf(lines[i]);
+    if (lineIndent <= indent && lines[i].trim().startsWith("- ")) {
+      end = i - 1;
+      break;
+    }
+    if (lineIndent < indent) {
+      end = i - 1;
+      break;
+    }
+  }
+  return { start, end: trimTail(lines, start, end) };
+}
+
+function findContainer(
+  lines: string[],
+  index: number,
+  kind: ConfigKind,
+): LineRange | null {
+  if (kind === "jenkins") return jenkinsStageBounds(lines, index);
+  if (kind === "github") return githubStepBounds(lines, index);
+  return gitlabJobBounds(lines, index);
+}
+
+function entryBounds(lines: string[], command: LineRange): LineRange {
+  let start = command.start;
+  let end = command.end;
+  const above = (lines[start - 1] ?? "").trim();
+  if (
+    above === "- |-" ||
+    above === "run: |-" ||
+    above === "run: |" ||
+    above.startsWith("sh '''")
+  ) {
+    start -= 1;
+  }
+  if ((lines[end + 1] ?? "").trim() === "'''") end += 1;
+  return { start, end };
+}
+
 function buildLineMapping(content: string, steps: PipelineStep[]): LineMapping {
   const lines = content.split("\n");
-  const ranges = new Map<string, LineRange>();
-  const ownerByLine = new Map<number, string>();
+  const commands = new Map<string, LineRange>();
   let cursor = 0;
 
   for (const step of steps) {
@@ -51,7 +165,6 @@ function buildLineMapping(content: string, steps: PipelineStep[]): LineMapping {
       .map((line) => line.trim())
       .filter(Boolean);
     if (commandLines.length === 0) continue;
-
     let start = -1;
     for (let i = cursor; i < lines.length; i++) {
       if (lineVariants(lines[i]).includes(commandLines[0])) {
@@ -60,42 +173,39 @@ function buildLineMapping(content: string, steps: PipelineStep[]): LineMapping {
       }
     }
     if (start === -1) continue;
-
     let end = start;
     for (let k = 1; k < commandLines.length; k++) {
       const index = start + k;
       if (
         index < lines.length &&
         lineVariants(lines[index]).includes(commandLines[k])
-      ) {
+      )
         end = index;
-      } else {
-        break;
-      }
+      else break;
     }
-
-    let rangeStart = start;
-    const above = lines[start - 1]?.trim();
-    if (above === "- |-" || above === "run: |-" || above === "run: |") {
-      rangeStart = start - 1;
-    }
-    for (let i = rangeStart - 1; i >= Math.max(0, rangeStart - 3); i--) {
-      const trimmed = lines[i].trim();
-      if (
-        trimmed === `- name: ${step.label}` ||
-        trimmed.startsWith(`stage('${step.stage}')`) ||
-        trimmed === `${step.id}:`
-      ) {
-        rangeStart = i;
-        break;
-      }
-    }
-
-    ranges.set(step.id, { start: rangeStart + 1, end: end + 1 });
-    for (let line = rangeStart + 1; line <= end + 1; line++) {
-      ownerByLine.set(line, step.id);
-    }
+    commands.set(step.id, { start, end });
     cursor = end + 1;
+  }
+
+  const kind = detectKind(content);
+  const ranges = new Map<string, LineRange>();
+  const ownerByLine = new Map<number, string>();
+
+  for (const step of steps) {
+    const command = commands.get(step.id);
+    if (!command) continue;
+    const container = findContainer(lines, command.start, kind);
+    let block = entryBounds(lines, command);
+    if (container) {
+      const shared = [...commands.values()].filter(
+        (item) => item.start >= container.start && item.start <= container.end,
+      ).length;
+      if (shared === 1) block = container;
+    }
+    ranges.set(step.id, { start: block.start + 1, end: block.end + 1 });
+    for (let line = block.start; line <= block.end; line++) {
+      ownerByLine.set(line + 1, step.id);
+    }
   }
 
   return { ranges, ownerByLine };
@@ -208,7 +318,7 @@ export function PipelineCode({
       )}
       {!selectedStep && steps.length > 0 && (
         <p className="text-[11px] text-faint">
-          Клик по узлу графа или по строке команды связывает граф и конфиг.
+          Клик по узлу графа или по строке блока связывает граф и конфиг.
         </p>
       )}
 
