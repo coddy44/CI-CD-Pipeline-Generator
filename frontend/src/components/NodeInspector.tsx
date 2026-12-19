@@ -207,6 +207,11 @@ export function NodeInspector({
                     </option>
                   ))}
                 </select>
+                <p className="mt-1 text-[11px] leading-relaxed text-faint">
+                  Должна совпадать с требованиями проекта: pom.xml, package.json
+                  или .python-version. Версия ниже требуемой может уронить
+                  сборку.
+                </p>
               </label>
             )}
             {actionVersion !== null && (
@@ -227,6 +232,11 @@ export function NodeInspector({
                     </option>
                   ))}
                 </select>
+                <p className="mt-1 text-[11px] leading-relaxed text-faint">
+                  Мажорная версия чужого экшена (например actions/checkout@v4).
+                  Меняют ради фиксов и новых возможностей или чтобы
+                  зафиксировать версию по политике.
+                </p>
               </label>
             )}
             {persistCredentials !== null && (
@@ -242,6 +252,11 @@ export function NodeInspector({
                   }
                   className="h-4 w-4 accent-[#5b8cff]"
                 />
+                <p className="text-[11px] leading-relaxed text-faint">
+                  false — токен не остаётся в git-конфиге после checkout
+                  (безопаснее). true нужен, только если пайплайн сам делает git
+                  push или ставит теги.
+                </p>
               </label>
             )}
             {dockerTag !== null && (
@@ -257,6 +272,11 @@ export function NodeInspector({
                   }
                   className={fieldClassName}
                 />
+                <p className="mt-1 text-[11px] leading-relaxed text-faint">
+                  По умолчанию тег — идентификатор коммита или сборки. Свой тег
+                  нужен для публикации образа в реестр, например
+                  registry.example.com/app:1.4.0.
+                </p>
               </label>
             )}
           </div>
