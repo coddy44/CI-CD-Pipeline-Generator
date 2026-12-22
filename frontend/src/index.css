@@ -174,7 +174,6 @@ select option {
   animation: drift 38s ease-in-out infinite alternate-reverse;
 }
 
-/* Анимации */
 .anim-fade-up {
   animation: fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -183,6 +182,22 @@ select option {
   background: linear-gradient(90deg, #0e1530 25%, #1a2450 50%, #0e1530 75%);
   background-size: 200% 100%;
   animation: shimmer 1.6s linear infinite;
+}
+
+.react-flow {
+  --xy-background-color: transparent;
+}
+
+.code-line-ownable {
+  cursor: pointer;
+}
+
+.code-line-ownable:hover {
+  background: rgba(91, 140, 255, 0.08);
+}
+
+.react-flow__node {
+  cursor: pointer;
 }
 
 @keyframes twinkle {
@@ -241,6 +256,25 @@ select option {
   .nebula-drift-slow,
   .anim-fade-up,
   .skeleton {
+    animation: none;
+  }
+}
+
+.anim-node-in {
+  animation: node-in 0.4s ease both;
+}
+
+@keyframes node-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-node-in {
     animation: none;
   }
 }

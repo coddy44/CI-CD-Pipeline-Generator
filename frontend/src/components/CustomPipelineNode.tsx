@@ -1,45 +1,57 @@
 import { Handle, Position } from "@xyflow/react";
-import {
-  MyCustomBuildIcon,
-  MyCustomCheckoutIcon,
-  MyCustomDeployIcon,
-  MyCustomIcon,
-  MyCustomTestIcon,
-} from "./Icons";
+import { getStepAppearance } from "./stepAppearance";
 
-function getStepAppearance(label: string) {
-  const l = label.toLowerCase();
-  if (l.includes("checkout") || l.includes("clone")) {
-    return { accent: "#a78bfa", Icon: MyCustomCheckoutIcon };
-  }
-  if (l.includes("build")) {
-    return { accent: "#5b8cff", Icon: MyCustomBuildIcon };
-  }
-  if (l.includes("test")) {
-    return { accent: "#34d399", Icon: MyCustomTestIcon };
-  }
-  if (l.includes("deploy")) {
-    return { accent: "#fbbf24", Icon: MyCustomDeployIcon };
-  }
-  return { accent: "#22d3ee", Icon: MyCustomIcon };
+export interface PipelineNodeData {
+  label: string;
+  stepId: string;
+  actionType: string;
+  onInspect: (id: string) => void;
 }
 
-export function CustomPipelineNode({ data }: { data: { label: string } }) {
-  const { accent, Icon } = getStepAppearance(data.label);
+export function CustomPipelineNode({
+  data,
+  selected,
+}: {
+  data: PipelineNodeData;
+  selected?: boolean;
+}) {
+  const { accent, Icon } = getStepAppearance(data);
+
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      data.onInspect(data.stepId);
+    }
+  };
 
   return (
     <div
-      className="anim-fade-up relative w-48 rounded-xl border bg-raised/95 p-3 backdrop-blur-sm"
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      title={data.label}
+      onKeyDown={handleKeyDown}
+      className="anim-node-in relative w-48 cursor-pointer rounded-xl border bg-raised/95 p-3 backdrop-blur-sm transition hover:brightness-110"
       style={{
-        borderColor: `${accent}59`,
-        boxShadow: `0 0 22px ${accent}26, 0 10px 28px rgba(2, 4, 12, 0.6)`,
+        borderColor: selected ? accent : `${accent}59`,
+        boxShadow: selected
+          ? `0 0 0 2px ${accent}, 0 0 30px ${accent}55, 0 10px 28px rgba(2, 4, 12, 0.6)`
+          : `0 0 22px ${accent}26, 0 10px 28px rgba(2, 4, 12, 0.6)`,
       }}
     >
       <Handle
         type="target"
         position={Position.Left}
-        className="!h-3 !w-3 !border-2"
-        style={{ background: "#0a1024", borderColor: accent }}
+        className="border-2!"
+        style={{
+          width: 12,
+          height: 12,
+          left: 0,
+          top: "50%",
+          transform: "translate(-50%, -50%)",
+          background: "#0a1024",
+          borderColor: accent,
+        }}
       />
       <div className="flex items-center gap-3">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/5 ring-1 ring-white/10">
@@ -60,8 +72,17 @@ export function CustomPipelineNode({ data }: { data: { label: string } }) {
       <Handle
         type="source"
         position={Position.Right}
-        className="!h-3 !w-3 !border-2"
-        style={{ background: "#0a1024", borderColor: accent }}
+        className="border-2!"
+        style={{
+          width: 12,
+          height: 12,
+          right: 0,
+          left: "auto",
+          top: "50%",
+          transform: "translate(50%, -50%)",
+          background: "#0a1024",
+          borderColor: accent,
+        }}
       />
     </div>
   );
