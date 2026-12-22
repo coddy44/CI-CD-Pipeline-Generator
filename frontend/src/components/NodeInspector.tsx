@@ -16,7 +16,7 @@ import {
   setPersistCredentials,
   setRuntimeVersionInCommand,
 } from "../lib/pipelineEdits";
-import { getStepAppearance } from "./CustomPipelineNode";
+import { getStepAppearance } from "./stepAppearance";
 
 interface NodeInspectorProps {
   step: PipelineStep;
@@ -61,7 +61,6 @@ export function NodeInspector({
     label: step.label,
     stepId: step.id,
     actionType: step.actionType,
-    onInspect: onSelect,
   });
   const guide = getStepGuide(step.id, step.actionType);
   const originalCommand = step.details?.command ?? "";
@@ -93,8 +92,6 @@ export function NodeInspector({
     },
     [],
   );
-
-  useEffect(() => setIsCopied(false), [step.id]);
 
   const applyCommand = (next: string) => {
     onCommandChange(step.id, next === originalCommand ? null : next);
@@ -250,7 +247,7 @@ export function NodeInspector({
                       setPersistCredentials(command, event.target.checked),
                     )
                   }
-                  className="h-4 w-4 accent-[#5b8cff]"
+                  className="h-4 w-4 accent-pulsar"
                 />
                 <p className="text-[11px] leading-relaxed text-faint">
                   false — токен не остаётся в git-конфиге после checkout

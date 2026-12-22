@@ -196,7 +196,7 @@ export function GeneratorPage() {
       >
         <section className="border-b border-line/60 bg-panel/70 backdrop-blur-xl lg:col-start-1 lg:row-start-1 lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
           <header className="flex items-center gap-3 border-b border-line/50 px-5 py-4">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-pulsar/25 to-quasar/25 shadow-[0_0_18px_rgba(91,140,255,0.25)] ring-1 ring-pulsar/40">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-pulsar/25 to-quasar/25 shadow-[0_0_18px_rgba(91,140,255,0.25)] ring-1 ring-pulsar/40">
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
@@ -260,7 +260,7 @@ export function GeneratorPage() {
 
         <main
           aria-label="Холст визуализации"
-          className="relative flex h-[440px] lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:h-full"
+          className="relative flex h-110 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:h-full"
         >
           <div className="relative min-w-0 flex-1">
             <PipelineGraph
@@ -275,6 +275,7 @@ export function GeneratorPage() {
           </div>
           {selectedStep && result && (
             <NodeInspector
+              key={selectedStep.id}
               step={selectedStep}
               steps={steps}
               platform={platform}

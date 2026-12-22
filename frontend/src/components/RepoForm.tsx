@@ -71,8 +71,6 @@ export function RepoForm({
   });
 
   const loadPlatforms = useCallback(() => {
-    setIsLoadingPlatforms(true);
-    setErrorPlatforms("");
     getSupported()
       .then((data) => {
         setPlatforms(data.platforms);
@@ -91,6 +89,12 @@ export function RepoForm({
   useEffect(() => {
     loadPlatforms();
   }, [loadPlatforms]);
+
+  const retryPlatforms = () => {
+    setIsLoadingPlatforms(true);
+    setErrorPlatforms("");
+    loadPlatforms();
+  };
 
   useEffect(() => {
     if (ciPlatform) onPlatformChange?.(ciPlatform);
@@ -158,7 +162,7 @@ export function RepoForm({
                 type="checkbox"
                 checked={privateRepository}
                 onChange={(event) => setPrivateRepository(event.target.checked)}
-                className="h-4 w-4 accent-[#5b8cff]"
+                className="h-4 w-4 accent-pulsar"
               />
               Приватный репозиторий GitHub
             </label>
@@ -257,7 +261,7 @@ export function RepoForm({
           </p>
           <button
             type="button"
-            onClick={loadPlatforms}
+            onClick={retryPlatforms}
             className="shrink-0 rounded-md border border-redshift/40 px-2 py-1 text-xs font-medium text-redshift transition hover:bg-redshift/20"
           >
             Повторить
@@ -274,7 +278,7 @@ export function RepoForm({
           loginRequired ||
           platforms.length === 0
         }
-        className="mt-1 w-full rounded-lg bg-gradient-to-r from-pulsar to-quasar px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_24px_rgba(91,140,255,0.35)] transition hover:brightness-110 hover:shadow-[0_0_36px_rgba(139,92,246,0.5)] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+        className="mt-1 w-full rounded-lg bg-linear-to-r from-pulsar to-quasar px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_24px_rgba(91,140,255,0.35)] transition hover:brightness-110 hover:shadow-[0_0_36px_rgba(139,92,246,0.5)] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
       >
         {isLoading ? (
           <span className="flex items-center justify-center gap-2">
